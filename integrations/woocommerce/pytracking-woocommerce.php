@@ -19,10 +19,36 @@ class Pytracking_WooCommerce {
         add_action('admin_init', array($this, 'register_settings'));
         add_action('wp_head', array($this, 'render_head_sdk'), 20);
         add_action('wp_footer', array($this, 'render_footer_events'), 20);
+        add_action('woocommerce_add_to_cart', array($this, 'capture_add_to_cart'), 20, 6);
         add_action('woocommerce_checkout_create_order', array($this, 'save_order_attribution_meta'), 20, 2);
         add_action('woocommerce_store_api_checkout_update_order_meta', array($this, 'save_order_attribution_meta_blocks'), 20);
         add_action('woocommerce_payment_complete', array($this, 'send_server_purchase'), 20);
         add_action('woocommerce_order_status_completed', array($this, 'send_server_purchase'), 20);
+    }
+
+    public function capture_add_to_cart($cart_item_key, $product_id, $quantity, $variation_id, $variation, $cart_item_data) {
+        if (wp_doing_ajax() || !function_exists('WC') || !WC()->session) {
+            return;
+        }
+        $pid = $variation_id ? $variation_id : $product_id;
+        $product = wc_get_product($pid);
+        if (!$product) {
+            return;
+        }
+        $queued = WC()->session->get('_pytracking_atc_queue', array());
+        $queued[] = array(
+            'name' => 'add_to_cart',
+            'meta' => 'AddToCart',
+            'props' => array(
+                'currency'     => get_woocommerce_currency(),
+                'value'        => round((float) $product->get_price() * max(1, (int) $quantity), 2),
+                'content_ids'  => array((string) ($product->get_sku() ?: $product->get_id())),
+                'content_name' => $product->get_name(),
+                'content_type' => 'product',
+                'quantity'     => max(1, (int) $quantity),
+            ),
+        );
+        WC()->session->set('_pytracking_atc_queue', $queued);
     }
 
     public function save_order_attribution_meta($order, $data = array()) {
@@ -40,6 +66,12 @@ class Pytracking_WooCommerce {
         }
         if (!empty($_SERVER['HTTP_USER_AGENT'])) {
             $order->update_meta_data('_pt_ua', substr(sanitize_text_field(wp_unslash($_SERVER['HTTP_USER_AGENT'])), 0, 255));
+        }
+        if (class_exists('WC_Geolocation')) {
+            $ip = WC_Geolocation::get_ip_address();
+            if ($ip) {
+                $order->update_meta_data('_pt_ip', sanitize_text_field($ip));
+            }
         }
     }
 
@@ -170,8 +202,12 @@ class Pytracking_WooCommerce {
                 url: <?php echo wp_json_encode($collect_url); ?>,
                 writeKey: <?php echo wp_json_encode($s['write_key']); ?>,
                 dataLayer: <?php echo !empty($s['datalayer']) ? 'true' : 'false'; ?>,
-                autoPageView: true
+                autoPageView: false
             });
+            var _ptPvId = window.pytracking.pageView();
+            if (<?php echo !empty($s['meta_dedupe']) ? 'true' : 'false'; ?> && typeof window.fbq === 'function' && _ptPvId) {
+                window.fbq('track', 'PageView', {}, { eventID: _ptPvId });
+            }
         }
         </script>
         <?php
@@ -205,6 +241,16 @@ class Pytracking_WooCommerce {
         }
         $meta_dedupe = !empty($s['meta_dedupe']);
         $events_to_fire = array();
+
+        if (WC()->session) {
+            $atc_queued = WC()->session->get('_pytracking_atc_queue', array());
+            if (!empty($atc_queued) && is_array($atc_queued)) {
+                foreach ($atc_queued as $atc_ev) {
+                    $events_to_fire[] = $atc_ev;
+                }
+                WC()->session->set('_pytracking_atc_queue', array());
+            }
+        }
 
         if (function_exists('is_product') && is_product()) {
             global $product;
@@ -289,6 +335,11 @@ class Pytracking_WooCommerce {
             var metaDedupe = <?php echo $meta_dedupe ? 'true' : 'false'; ?>;
             var queued = <?php echo wp_json_encode($events_to_fire); ?>;
             queued.forEach(function (ev) {
+                if (ev.name === 'purchase' && ev.props && ev.props.event_id && window.sessionStorage) {
+                    var seenKey = 'pt_sent_' + ev.props.event_id;
+                    if (sessionStorage.getItem(seenKey)) return;
+                    sessionStorage.setItem(seenKey, '1');
+                }
                 var eid = window.pytracking.track(ev.name, ev.props);
                 if (metaDedupe && typeof window.fbq === 'function' && eid) {
                     window.fbq('track', ev.meta, {
@@ -341,6 +392,7 @@ class Pytracking_WooCommerce {
         $fbp   = $order->get_meta('_pt_fbp');
         $fbc   = $order->get_meta('_pt_fbc');
         $ua    = $order->get_meta('_pt_ua');
+        $ip    = $order->get_meta('_pt_ip');
         if ($pt_id) $user_data['client_id'] = $pt_id;
         if ($fbp) $user_data['fbp'] = $fbp;
         if ($fbc) $user_data['fbc'] = $fbc;
@@ -357,7 +409,7 @@ class Pytracking_WooCommerce {
             );
         }
 
-        $payload = wp_json_encode(array(
+        $body_data = array(
             'wk'         => $s['server_key'],
             'event_id'   => 'wc-' . $order->get_id(),
             'name'       => 'purchase',
@@ -371,7 +423,11 @@ class Pytracking_WooCommerce {
                 'items'    => $items,
             ),
             'source' => array('url' => home_url('/')),
-        ));
+        );
+        if ($ip) {
+            $body_data['client_ip'] = $ip;
+        }
+        $payload = wp_json_encode($body_data);
 
         $ts = (string) time();
         $sig = hash_hmac('sha256', $ts . '.' . $payload, $s['server_secret']);

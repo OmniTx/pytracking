@@ -522,6 +522,11 @@ def receive_event():
 
         # --- 6. Build & insert -------------------------------------------------
         client_ip = request.remote_addr or "0.0.0.0"
+        if key_kind == "server":
+            ud = body.get("user_data") if isinstance(body.get("user_data"), dict) else {}
+            supplied_ip = body.get("client_ip") or ud.get("client_ip_address")
+            if isinstance(supplied_ip, str) and 3 <= len(supplied_ip.strip()) <= 45:
+                client_ip = supplied_ip.strip()
         client_ip_hash = hash_client_ip(client_ip)
 
         user_agent = (request.headers.get("User-Agent") or "")[:MAX_USER_AGENT_LEN]

@@ -195,6 +195,33 @@ class StealthLoaderAndGeoTests(unittest.TestCase):
         self.assertEqual(stored["user_data"]["ct"], "new york")
         self.assertEqual(stored["user_data"]["st"], "ny")
 
+    def test_server_key_can_forward_buyer_client_ip(self):
+        secret = "server-secret-ip"
+        ts = str(int(time.time()))
+        body = json.dumps({
+            "wk": "sk_live",
+            "event_id": "wc-999",
+            "name": "purchase",
+            "client_ip": "198.51.100.42",
+        })
+        sig = hmac.new(
+            secret.encode("utf-8"),
+            f"{ts}.{body}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        conn = _Conn()
+        conn.key_row = (1, 1, "server", secret)
+        with patch.object(passenger_wsgi.pymysql, "connect", return_value=conn):
+            resp = self.client.post(
+                "/api/v2/ev",
+                data=body,
+                content_type="application/json",
+                headers={"X-PT-Timestamp": ts, "X-PT-Signature": sig},
+            )
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(len(conn.events), 1)
+        self.assertEqual(conn.events[0][1][8], "198.51.100.42")
+
 
 class _FakeAdapter(Adapter):
     type = "fake"
