@@ -1,7 +1,18 @@
 pytracking
-Copyright 2026 [COPYRIGHT HOLDER]
+Copyright 2026 OmniTx
 
 This product includes software developed as part of the pytracking project.
+
+Third-party components, each used under its own licence:
+
+  Flask         BSD-3-Clause
+  PyMySQL       MIT
+  argon2-cffi   MIT
+  cryptography  Apache-2.0 OR BSD-3-Clause
+
+No third-party CSS or JavaScript is vendored. The browser SDK in
+static/pytracking.js is original work; static/htmx.min.js is a placeholder that
+does nothing, so the admin functions with plain HTTP forms.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.

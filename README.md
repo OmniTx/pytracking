@@ -4,32 +4,64 @@ Server-side conversion tracking receiver and forwarder built for shared
 hosting: Python 3.12/3.13 on cPanel with Passenger (WSGI), MySQL via
 PyMySQL, Flask, and no Node build step.
 
+Sends events from your own page to Meta Conversions API, GA4 Measurement
+Protocol and TikTok Events API, with per-tenant write keys and origin
+allowlists, browser-side PII hashing, and a durable retry queue.
+
 ## Status
 
-**Phase 1 - schema and ingestion: implemented.**
-Phase 0 (host validation) and Phase 1 (tenant resolution, origin checks,
-dedupe, IP hashing) are in place. Phases 2-5 (browser SDK, forwarder, admin
-UI, hardening) are not built yet. See `plan.md` for the roadmap and
-`CHANGELOG.md` for what has landed.
+**Phases 0-5 complete and accepted on a live cPanel host.**
+
+| Phase | Scope |
+| --- | --- |
+| 0 | Host validation: Flask on Passenger, health and diagnostics |
+| 1 | Schema and ingestion: tenants, keys, origins, events |
+| 2 | Browser SDK, CORS, browser-side hashing |
+| 3 | Forwarder and Meta / GA4 / TikTok adapters |
+| 4 | Admin UI: setup, events, destinations, deliveries, audit |
+| 5 | Hardening: retention, consent, security review, packaging |
+
+Installation: [`INSTALL.md`](INSTALL.md). Deployment layout on this host:
+[`DEPLOY.md`](DEPLOY.md). Every judgement call: [`DECISIONS.md`](DECISIONS.md).
+
+## Quick start
+
+```sh
+python -m venv venv && source venv/bin/activate   # Windows: venv\Scripts\activate
+pip install -r requirements.txt
+python db/run_migration.py
+python passenger_wsgi.py
+```
+
+Then seed a tenant, key and origin (`README` → Database setup below) and open
+`/admin` for the setup wizard.
 
 ## Layout
 
 ```
 passenger_wsgi.py       WSGI entry point (Passenger), defines `application`
 forwarder.py            One forwarder pass, started by cron
-requirements.txt        Pinned dependencies (flask, PyMySQL)
-.env.example            Environment variable template (copy to .env)
+purge.py                One retention pass, started by cron
+genkeys.py              Generate the two admin secrets
+install_deps.py         Install requirements into the app venv
+diagnose.py             Environment/queue inspection (not served)
+acceptance.py           End-to-end check over real HTTP (not served)
+requirements.txt        Pinned dependencies
 tracker/adapters/       Adapter base + meta, ga4, tiktok
 tracker/forwarder.py    Queue logic: claim, send, back off, dead-letter
+tracker/retention.py    Retention window and purge policy
 tracker/store.py        MySQL store for the forwarder
-db/migrations/001_init.sql       Phase 1: tenants, keys, origins, events
-db/migrations/002_deliveries.sql Phase 3: destinations, deliveries
+tracker/admin*.py       Admin blueprint and stores
+db/migrations/          Numbered schema migrations, applied in order
 db/run_migration.py     Applies migrations (all of them by default)
 static/pytracking.js    Browser SDK
 static/test.html        SDK test page
 tests/                  Offline tests, no network beyond 127.0.0.1
+INSTALL.md              cPanel install, upgrade and backup guide
+DEPLOY.md               The live layout on this host, and why
+SECURITY.md             What is protected, and the hardening checklist
+CONTRIBUTING.md         How to work on this
 DECISIONS.md            Ambiguities resolved and open questions
-DEPLOY.md               cPanel layout, migration, cron, verification
 CHANGELOG.md            Change history
 ```
 
@@ -180,8 +212,32 @@ INSERT INTO destinations (tenant_id, type, name, config_json, active) VALUES
 
 Built-in adapter types are `meta`, `ga4` and `tiktok`. Private adapters can be
 installed under the `tracker.adapters` entry point; the core never imports
-them. Credential encryption at rest is Phase 5 work (D25) - for now
-`config_json` is stored in clear.
+them.
+
+## Retention
+
+`purge.py` deletes history older than `PYTRACKING_RETENTION_DAYS` (default 90),
+run by cron:
+
+```sh
+python purge.py --dry-run    # report the window, delete nothing
+python purge.py              # one batch
+```
+
+- **Delivered** deliveries are deleted with their events.
+- **Dead** and **pending** deliveries are always kept: a dead letter is the
+  only record of a failure, and a pending row is unsent work.
+- Events are deleted only once they have no delivery left, so nothing the
+  forwarder still needs can disappear.
+- One bounded batch per run; it says whether more remains.
+
+## Consent
+
+A stored `consent_state` of **0** blocks forwarding: the event is dead-lettered
+with `consent withheld` rather than sent. `NULL` means the site supplied no
+signal and is still forwarded — treating silence as refusal would drop every
+event from a site that never sends consent. Set it from the SDK with
+`consent: false`.
 
 ## Deployment
 

@@ -40,7 +40,7 @@ except Exception as _admin_error:  # pragma: no cover - guarded at startup
     # Leave a marker the landing page can surface instead of crashing.
     application.config["ADMIN_IMPORT_ERROR"] = repr(_admin_error)
 
-BUILD_MARKER = "pytracking-phase4"
+BUILD_MARKER = "pytracking-phase5"
 
 # Validation limits
 MAX_BODY_BYTES = 16384  # 16 KB

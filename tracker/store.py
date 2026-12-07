@@ -177,3 +177,44 @@ class MySQLStore:
                 (error, status_code, delivery_id),
             )
         self.connection.commit()
+
+    # -- retention (decision D33) -----------------------------------------
+
+    def delete_old_deliveries(self, days, limit):
+        """Delete *delivered* rows older than *days*; keep dead and pending.
+
+        A dead letter is the only record of a failure, and a pending row is
+        outstanding work, so neither is purged regardless of age.
+        """
+        with self.connection.cursor() as cursor:
+            cursor.execute(
+                "DELETE FROM deliveries "
+                "WHERE status = 'delivered' "
+                "  AND delivered_at IS NOT NULL "
+                "  AND delivered_at < DATE_SUB(NOW(), INTERVAL %s DAY) "
+                "ORDER BY delivered_at "
+                "LIMIT %s",
+                (int(days), int(limit)),
+            )
+            deleted = cursor.rowcount
+        self.connection.commit()
+        return deleted
+
+    def delete_orphan_events(self, days, limit):
+        """Delete events older than *days* that have no delivery left.
+
+        Deliberately orphan-only: an event whose delivery is still pending or
+        dead must survive, or the forwarder would lose the row it needs to send.
+        """
+        with self.connection.cursor() as cursor:
+            cursor.execute(
+                "DELETE e FROM events e "
+                "LEFT JOIN deliveries d ON d.event_row_id = e.id "
+                "WHERE e.received_at < DATE_SUB(NOW(), INTERVAL %s DAY) "
+                "  AND d.id IS NULL "
+                "LIMIT %s",
+                (int(days), int(limit)),
+            )
+            deleted = cursor.rowcount
+        self.connection.commit()
+        return deleted

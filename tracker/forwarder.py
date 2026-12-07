@@ -99,6 +99,14 @@ class Forwarder:
             self.store.mark_dead(delivery_id, "destination missing or inactive", None)
             return "dead"
 
+        # Consent enforcement (decision D34): an explicit 0 means the visitor
+        # refused, so nothing is sent. NULL means the site never supplied a
+        # consent signal, which must not silently drop every event.
+        if event.get("consent_state") == 0:
+            self.store.mark_dead(
+                delivery_id, "consent withheld (consent_state = 0)", None)
+            return "dead"
+
         try:
             adapter_class = self.adapter_getter(destination["type"])
             adapter = adapter_class(destination.get("config") or {})

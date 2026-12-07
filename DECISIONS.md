@@ -562,6 +562,58 @@ server's MariaDB rejected. The runner now skips statements whose error is
 with portable SQL. Verified: a re-run skips the existing column and still
 applies the `MODIFY`, while a genuine syntax error still aborts the run.
 
+### D33: Retention purges delivered history only, 90 days by default
+
+Owner decision. `purge.py` deletes **delivered** deliveries and the events they
+no longer need, older than `PYTRACKING_RETENTION_DAYS` (default 90):
+
+- **dead** deliveries are never purged: a dead letter is the only record of
+  what failed and why, and it is what an operator needs after an outage;
+- **pending** deliveries are never purged: that is unsent work;
+- events are deleted only when no delivery references them, via a
+  `LEFT JOIN ... WHERE d.id IS NULL`, so the forwarder cannot lose a row it
+  still needs to send.
+
+A malformed or non-positive `PYTRACKING_RETENTION_DAYS` falls back to the
+default rather than raising or deleting everything — a typo in a hosting panel
+should not turn into data loss. One bounded batch per run, reporting whether
+more remains, so a large table is not removed in one transaction.
+
+### D34: Consent enforcement blocks only on an explicit refusal
+
+Owner decision. A stored `consent_state` of **0** stops the forwarder: the
+delivery is dead-lettered with `consent withheld` and nothing is sent to the
+provider.
+
+`NULL` still forwards. Strict "only 1 forwards" was rejected because every
+event written before the SDK started sending `consent` has `NULL`, so the
+stricter rule would silently stop forwarding for a site that never opted into
+sending a signal at all. Sites that collect consent should send
+`consent: true/false` from the SDK; the admin's destinations screen does not
+set it.
+
+The check runs before the adapter is chosen, so a withheld event never reaches
+provider code at all.
+
+### D35: Phase 5 packaging decisions
+
+Owner decisions: keep the project name `pytracking`, and the GitHub repository
+as it is.
+
+- **`NOTICE` names the copyright holder and lists third-party licences**
+  (Flask BSD-3-Clause, PyMySQL MIT, argon2-cffi MIT, cryptography
+  Apache-2.0/BSD-3-Clause). It also records that no third-party CSS or
+  JavaScript is vendored — `static/htmx.min.js` is a no-op placeholder — so a
+  reader is not left wondering where the minified bundle came from.
+- **`SECURITY.md` states limitations rather than only protections.** The
+  deferred ingest rate limit (D13), the shared admin domain (D26), the
+  plaintext `config_json` rows written before migration 004, and the key-loss
+  consequence are all listed. A security policy that only lists strengths is
+  not useful to a reporter.
+- **The hardening checklist is derived from this project's own faults** —
+  stale test origins, a leftover `test_event_code` diverting live traffic, a
+  missing document-root `.htaccess`, Pip Install reading the wrong directory.
+
 ### D32: `tenant_id = NULL` matched nothing, so super-admin saves did nothing
 
 Reported repeatedly: the destination edit form accepted a `test_event_code`,
@@ -687,8 +739,4 @@ No module named 'argon2'`. `install_deps.py` runs pip with the interpreter
 already executing, against the repository's requirements file, and prints each
 dependency's import status before and after so a no-op cannot pass for
 success.
-
-
-
-
 

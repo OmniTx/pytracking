@@ -199,6 +199,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tenant scoping fails 6 tests, unmasking hashes fails 4, leaking a credential
   fails 2, disabling CSRF fails 1.
 
+### Added - Phase 5
+
+- **Retention purge**, `purge.py` + `tracker/retention.py`, run by cron
+  (D33). Deletes delivered deliveries and the events they no longer need,
+  older than `PYTRACKING_RETENTION_DAYS` (default 90). Dead and pending
+  deliveries are never deleted, and events are removed only when no delivery
+  references them, so unsent work cannot disappear. One bounded batch per run;
+  a malformed window falls back to the default rather than disabling the purge.
+  `--dry-run` reports without deleting.
+- **Consent enforcement** in the forwarder (D34): `consent_state = 0` blocks
+  the send and dead-letters the delivery with `consent withheld`; `NULL` still
+  forwards, because treating an absent signal as refusal would drop every event
+  from a site that never sends one.
+- `SECURITY.md`: what the system already protects (ingest, credentials, admin),
+  known limitations stated plainly, and a hardening checklist derived from
+  faults this project actually hit.
+- `INSTALL.md`: cPanel install from an empty account — database, Python app,
+  clone, environment variables, dependencies, document-root bootstrap,
+  migrations, first sign-in, cron, upgrade, backup, and a troubleshooting
+  table.
+- `CONTRIBUTING.md`: DCO sign-off, the dependency rule and its two documented
+  exceptions, layout, and how to write a test that would actually fail.
+- `NOTICE` completed: copyright holder, and third-party licences (Flask,
+  PyMySQL, argon2-cffi, cryptography) plus a note that no third-party CSS or
+  JavaScript is vendored.
+- `README.md` rewritten for the finished system: status table across all five
+  phases, current layout, retention and consent sections.
+- Tests: 178 total. New coverage for the retention window (default, valid,
+  malformed, whitespace), batch and "more remains" reporting, the exact SQL
+  that decides what is deleted, and consent (0 blocks, NULL forwards, 1
+  forwards).
+
 ### Verified
 
 - **Phase 4 accepted on the live host (2026-11-23).** Signed in to `/admin`,
