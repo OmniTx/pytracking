@@ -40,7 +40,7 @@ except Exception as _admin_error:  # pragma: no cover - guarded at startup
     # Leave a marker the landing page can surface instead of crashing.
     application.config["ADMIN_IMPORT_ERROR"] = repr(_admin_error)
 
-BUILD_MARKER = "pytracking-phase3"
+BUILD_MARKER = "pytracking-phase4"
 
 # Validation limits
 MAX_BODY_BYTES = 16384  # 16 KB
@@ -428,6 +428,21 @@ def landing():
     except OSError:
         file_info = "{0} (stat failed)".format(module_file)
 
+    # The admin blueprint is registered defensively so a broken import cannot
+    # take the public receiver down. That makes failures invisible unless they
+    # are surfaced here: a missing /admin otherwise looks like a routing bug.
+    admin_error = application.config.get("ADMIN_IMPORT_ERROR")
+    admin_rules = [r for r in application.url_map.iter_rules()
+                   if r.rule.startswith("/admin")]
+    if admin_error:
+        admin_status = ('<span class="missing">FAILED TO LOAD</span>'
+                        '<br><code>{0}</code>'.format(admin_error))
+    elif admin_rules:
+        admin_status = '<span class="ok">registered ({0} routes)</span>'.format(
+            len(admin_rules))
+    else:
+        admin_status = '<span class="missing">not registered</span>'
+
     html = """<!doctype html>
 <html lang="en">
 <head>
@@ -454,6 +469,7 @@ def landing():
   <tr><td>Python</td><td>{py}</td></tr>
   <tr><td>Flask</td><td>{flask_version}</td></tr>
   <tr><td>Executing file</td><td><code>{file_info}</code></td></tr>
+  <tr><td>Admin</td><td>{admin_status}</td></tr>
 </table>
 <h2>Environment variables</h2>
 <p>Values are never shown here &mdash; only whether each one is set.</p>
@@ -472,6 +488,7 @@ def landing():
         py=platform.python_version(),
         flask_version=_flask_version(),
         file_info=file_info,
+        admin_status=admin_status,
         env_rows=env_rows,
     )
     return Response(html, mimetype="text/html")
