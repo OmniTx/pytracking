@@ -1673,9 +1673,11 @@ def system_health():
          "{0} · {1}".format(tz.timezone_label(), tz.now_str())),
         ("Instant forwarding (PYTRACKING_INSTANT_FORWARD)",
          os.environ.get("PYTRACKING_INSTANT_FORWARD", "1") != "0",
-         "On (<1s background flush + cron backup)"
-         if os.environ.get("PYTRACKING_INSTANT_FORWARD", "1") != "0"
-         else "Off (cron-only mode)"),
+         "On (inline <1s flush + cron backup)"
+         if os.environ.get("PYTRACKING_INSTANT_FORWARD", "1") not in ("0", "async", "thread")
+         else ("On (async thread + cron backup)"
+               if os.environ.get("PYTRACKING_INSTANT_FORWARD", "1") in ("async", "thread")
+               else "Off (cron-only mode)")),
     ]
     return render_template(
         "admin/system.html",

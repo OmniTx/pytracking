@@ -525,14 +525,25 @@ class StapeAdminScreensTests(unittest.TestCase):
         from tracker import forwarder as forwarder_mod
 
         with patch.dict(os.environ, {"PYTRACKING_INSTANT_FORWARD": "0"}):
+            self.assertEqual(forwarder_mod.instant_forwarding_mode(), "off")
             self.assertFalse(forwarder_mod.trigger_instant_flush(lambda: None))
+        with patch.dict(os.environ, {"PYTRACKING_INSTANT_FORWARD": "1"}):
+            self.assertEqual(forwarder_mod.instant_forwarding_mode(), "inline")
+        with patch.dict(os.environ, {"PYTRACKING_INSTANT_FORWARD": "async"}):
+            self.assertEqual(forwarder_mod.instant_forwarding_mode(), "async")
 
         ran = threading.Event()
         closed = threading.Event()
 
         class _Conn:
+            def __init__(self):
+                self.rolled_back = False
+
             def close(self):
                 closed.set()
+
+            def rollback(self):
+                self.rolled_back = True
 
         class _FakeFwd:
             def __init__(self, store, batch=25):
@@ -542,11 +553,26 @@ class StapeAdminScreensTests(unittest.TestCase):
                 ran.set()
                 return {"delivered": 1, "retried": 0, "dead": 0, "suppressed": 0}
 
+        class _FailingFwd:
+            def __init__(self, store, batch=25):
+                pass
+
+            def run_once(self):
+                raise RuntimeError("boom")
+
         with patch.dict(os.environ, {"PYTRACKING_INSTANT_FORWARD": "1"}), \
              patch.object(forwarder_mod, "Forwarder", _FakeFwd):
+            self.assertTrue(forwarder_mod.flush_connection_sync(_Conn()))
+            self.assertTrue(ran.is_set())
+            ran.clear()
             self.assertTrue(forwarder_mod.trigger_instant_flush(lambda: _Conn()))
             self.assertTrue(ran.wait(timeout=2.0))
             self.assertTrue(closed.wait(timeout=2.0))
+
+        err_conn = _Conn()
+        with patch.object(forwarder_mod, "Forwarder", _FailingFwd):
+            self.assertFalse(forwarder_mod.flush_connection_sync(err_conn))
+            self.assertTrue(err_conn.rolled_back)
 
         admin = FakeAdmin()
         admin.users[1] = user(1, role="super_admin", tenant_id=None)

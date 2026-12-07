@@ -5,13 +5,11 @@
 <div class="page-head">
   <h1>Deliveries</h1>
   <div class="actions">
-    {% if counts.get('pending', 0) > 0 %}
     <form method="post" action="{{ url_for('admin.delivery_flush') }}" class="inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       {% if tenant %}<input type="hidden" name="tenant" value="{{ tenant.id }}">{% endif %}
-      <button class="btn" type="submit">Deliver pending now ({{ counts.get('pending', 0) }})</button>
+      <button class="btn" type="submit">{% if counts.get('pending', 0) > 0 %}Deliver pending now ({{ counts.get('pending', 0) }}){% else %}Deliver queued / pending now{% endif %}</button>
     </form>
-    {% endif %}
     {% if counts.get('dead', 0) > 0 %}
     <form method="post" action="{{ url_for('admin.delivery_requeue_all') }}" class="inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

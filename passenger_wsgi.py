@@ -23,7 +23,11 @@ if _HERE not in sys.path:
 
 from tracker import tz  # noqa: E402
 from tracker.env import load_env  # noqa: E402
-from tracker.forwarder import trigger_instant_flush  # noqa: E402
+from tracker.forwarder import (  # noqa: E402
+    flush_connection_sync,
+    instant_forwarding_mode,
+    trigger_instant_flush,
+)
 
 load_env()
 
@@ -134,14 +138,21 @@ def _open_fresh_db():
     )
 
 
-def _schedule_instant_flush():
-    """Kick off background delivery after commit without delaying HTTP 204."""
+def _schedule_instant_flush(connection=None):
+    """Flush pending deliveries right after commit without failing the 204."""
     if application.config.get("TESTING") or hasattr(pymysql.connect, "mock_calls"):
+        return False
+
+    mode = instant_forwarding_mode()
+    if mode == "off":
         return False
 
     def _on_err(_exc):
         if os.environ.get("PYTRACKING_DEBUG") == "1":
             _log_traceback()
+
+    if mode == "inline" and connection is not None:
+        return flush_connection_sync(connection, batch=10, debug_logger=_on_err)
 
     return trigger_instant_flush(_open_fresh_db, debug_logger=_on_err)
 
@@ -504,7 +515,6 @@ def receive_event():
     connection = None
     pooled = False
     failed = False
-    inserted = False
     # Set only once the origin is proven legitimate for this tenant; the CORS
     # grant is applied after the try block so every exit path is covered.
     cors_origin = None
@@ -588,7 +598,7 @@ def receive_event():
             consent_signals=consent_signals,
         )
         connection.commit()
-        inserted = True
+        _schedule_instant_flush(connection)
 
     except pymysql.err.IntegrityError:
         # Duplicate (tenant_id, event_id) → treat as success.
@@ -607,9 +617,6 @@ def receive_event():
         raise
     finally:
         _release_db(connection, pooled, failed=failed)
-
-    if inserted:
-        _schedule_instant_flush()
 
     response = _no_content()
     if cors_origin:
@@ -695,7 +702,6 @@ def receive_webhook(provider):
     connection = None
     pooled = False
     failed = False
-    inserted = False
     try:
         connection, pooled = _open_db()
         tenant_id, active, key_kind, server_secret = _find_tenant_by_write_key(
@@ -733,7 +739,7 @@ def receive_webhook(provider):
             consent_signals=None,
         )
         connection.commit()
-        inserted = True
+        _schedule_instant_flush(connection)
     except pymysql.err.IntegrityError:
         pass
     except UnknownWriteKey:
@@ -746,9 +752,6 @@ def receive_webhook(provider):
         raise
     finally:
         _release_db(connection, pooled, failed=failed)
-
-    if inserted:
-        _schedule_instant_flush()
 
     return _no_content()
 

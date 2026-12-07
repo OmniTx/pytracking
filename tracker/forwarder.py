@@ -221,9 +221,43 @@ _FLUSH_RUNNING = False
 _FLUSH_PENDING = False
 
 
+def instant_forwarding_mode():
+    """Return ``'inline'`` (default), ``'async'``, or ``'off'``."""
+    raw = (os.environ.get("PYTRACKING_INSTANT_FORWARD") or "1").strip().lower()
+    if raw in ("0", "off", "false", "no", "cron"):
+        return "off"
+    if raw in ("async", "thread"):
+        return "async"
+    return "inline"
+
+
 def instant_forwarding_enabled():
     """True unless explicitly disabled via ``PYTRACKING_INSTANT_FORWARD=0``."""
-    return (os.environ.get("PYTRACKING_INSTANT_FORWARD") or "1").strip() != "0"
+    return instant_forwarding_mode() != "off"
+
+
+def flush_connection_sync(connection, batch=10, debug_logger=None):
+    """Materialise and send one small batch on an already-open DB connection.
+
+    Runs inside the request before returning ``204`` so hosts like cPanel
+    LiteSpeed/CloudLinux (which freeze daemon threads after a response ends)
+    deliver conversions in under a second while browser beacons/fetch remain
+    non-blocking. Returns ``True`` if the pass completed without error.
+    """
+    try:
+        Forwarder(MySQLStore(connection), batch=batch).run_once()
+        return True
+    except Exception as exc:
+        try:
+            connection.rollback()
+        except Exception:
+            pass
+        if debug_logger is not None:
+            try:
+                debug_logger(exc)
+            except Exception:
+                pass
+        return False
 
 
 def trigger_instant_flush(connect_fn, debug_logger=None, max_rounds=4):
