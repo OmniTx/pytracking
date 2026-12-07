@@ -294,6 +294,88 @@ def logout():
     return redirect(url_for("admin.login"))
 
 
+@bp.route("/reset", methods=["GET", "POST"])
+def reset_password():
+    """Recover access using ``PYTRACKING_SECRET_KEY`` (or ``PYTRACKING_RECOVERY_KEY``)."""
+    if session.get(SK_USER):
+        return redirect(url_for("admin.overview"))
+    stores = get_stores()
+    error = None
+    email = ""
+    if request.method == "POST":
+        email = (request.form.get("email") or "").strip().lower()
+        recovery_key = request.form.get("recovery_key") or ""
+        password = request.form.get("password") or ""
+        confirm = request.form.get("password_confirm") or ""
+        ip_hash = client_ip_hash()
+        throttle = auth.Throttle(stores.admin)
+
+        blocked = throttle.blocked(email or "__reset__", ip_hash)
+        if blocked:
+            error = blocked
+            stores.admin.audit(None, None, "password.reset_throttled",
+                               detail=email[:120], ip_hash=ip_hash)
+        elif not csrf_ok_for_login():
+            error = "Your session expired. Reload the page and try again."
+        else:
+            problem = auth.password_problem(password)
+            if problem:
+                error = problem
+            elif password != confirm:
+                error = "The two passwords do not match."
+            elif not auth.recovery_key_matches(recovery_key):
+                throttle.record(email or "__reset__", ip_hash, False)
+                stores.admin.audit(None, None, "password.reset_failed",
+                                   detail=email[:120], ip_hash=ip_hash)
+                error = "Invalid email or recovery key."
+            else:
+                user = stores.admin.find_user_by_email(email)
+                if not user or not user["active"]:
+                    throttle.record(email or "__reset__", ip_hash, False)
+                    error = "Invalid email or recovery key."
+                else:
+                    stores.admin.set_password(user["id"], auth.hash_password(password))
+                    stores.admin.clear_failures(email)
+                    throttle.record(email, ip_hash, True)
+                    stores.admin.audit(user["tenant_id"], user, "password.reset",
+                                       ip_hash=ip_hash)
+                    flash("Password updated and any sign-in lockouts cleared. Sign in now.",
+                          "success")
+                    return redirect(url_for("admin.login"))
+
+    return render_template("admin/reset.html", error=error, email=email,
+                           csrf=csrf_token())
+
+
+@bp.route("/password", methods=["POST"])
+@login_required
+def change_password():
+    if not require_csrf():
+        flash("Your session expired. Try again.", "error")
+        return redirect(url_for("admin.system_health"))
+    stores = get_stores()
+    user = current_user()
+    current_pw = request.form.get("current_password") or ""
+    new_pw = request.form.get("password") or ""
+    confirm = request.form.get("password_confirm") or ""
+
+    if not auth.verify_password(user["password_hash"], current_pw):
+        flash("Current password is incorrect.", "error")
+        return redirect(url_for("admin.system_health"))
+    problem = auth.password_problem(new_pw)
+    if problem:
+        flash(problem, "error")
+        return redirect(url_for("admin.system_health"))
+    if new_pw != confirm:
+        flash("The two passwords do not match.", "error")
+        return redirect(url_for("admin.system_health"))
+
+    stores.admin.set_password(user["id"], auth.hash_password(new_pw))
+    audit("password.change", "user", user["id"])
+    flash("Password updated.", "success")
+    return redirect(url_for("admin.system_health"))
+
+
 # ---------------------------------------------------------------------------
 # Setup wizard
 # ---------------------------------------------------------------------------

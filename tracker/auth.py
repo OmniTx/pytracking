@@ -30,7 +30,7 @@ MAX_FAILURES_PER_IP = 20
 #: Rolling window for both counters, in seconds.
 FAILURE_WINDOW_SECONDS = 900
 #: Minimum password length accepted when creating or changing one.
-MIN_PASSWORD_LENGTH = 12
+MIN_PASSWORD_LENGTH = 8
 
 
 def hash_password(password):
@@ -64,11 +64,22 @@ def password_problem(password):
     """Return a human message when *password* is unacceptable, else None."""
     if not password or len(password) < MIN_PASSWORD_LENGTH:
         return "Use at least {0} characters.".format(MIN_PASSWORD_LENGTH)
-    if password.lower() == password or password.upper() == password:
-        return "Mix upper and lower case."
-    if not any(ch.isdigit() for ch in password):
-        return "Include at least one digit."
+    if not password.strip():
+        return "Password cannot be only spaces."
     return None
+
+
+def recovery_key_matches(supplied):
+    """Constant-time check against ``PYTRACKING_RECOVERY_KEY`` or ``PYTRACKING_SECRET_KEY``."""
+    expected = (
+        os.environ.get("PYTRACKING_RECOVERY_KEY")
+        or os.environ.get("PYTRACKING_SECRET_KEY")
+        or ""
+    ).strip()
+    candidate = (supplied or "").strip()
+    if not expected or not candidate:
+        return False
+    return hmac.compare_digest(expected, candidate)
 
 
 def new_csrf_token():

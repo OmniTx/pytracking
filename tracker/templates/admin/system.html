@@ -64,4 +64,19 @@
     <p class="hint">Cron jobs should run <code>forwarder.py</code> every minute and <code>purge.py</code> daily.</p>
   </div>
 </div>
+
+<div class="panel" style="max-width:34rem">
+  <h2>Change password</h2>
+  <form method="post" action="{{ url_for('admin.change_password') }}" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label for="current_password">Current password</label>
+    <input id="current_password" name="current_password" type="password" autocomplete="current-password" required>
+    <label for="new_password">New password</label>
+    <input id="new_password" name="password" type="password" autocomplete="new-password" required>
+    <p class="hint">At least 8 characters.</p>
+    <label for="confirm_password">Confirm new password</label>
+    <input id="confirm_password" name="password_confirm" type="password" autocomplete="new-password" required>
+    <button class="btn" type="submit">Update password</button>
+  </form>
+</div>
 {% endblock %}

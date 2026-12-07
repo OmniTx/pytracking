@@ -165,4 +165,5 @@ cannot decrypt stored destination credentials.
 | `No module named 'argon2'` after Pip Install | Panel read docroot instead of checkout | Run `install_deps.py` |
 | Receiver returns `204` but no events stored | Origin not allowlisted or bad write key | Check `tenant_origins` in Admin -> Settings |
 | Deliveries stuck in `pending` | Cron not running | Check cron path and `forwarder.log` |
+| Forgot admin password or locked out | Forgotten password or failed-attempt throttle | Use `/admin/reset` with `PYTRACKING_SECRET_KEY`, or run `reset_password.py` via Execute python script |
 | Events appear in Test Events, not live | `test_event_code` still set | Clear `test_event_code` on the destination |

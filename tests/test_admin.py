@@ -98,9 +98,10 @@ class PasswordTests(unittest.TestCase):
 
     def test_password_policy(self):
         self.assertIsNotNone(auth.password_problem("short"))
-        self.assertIsNotNone(auth.password_problem("alllowercase123"))
-        self.assertIsNotNone(auth.password_problem("ALLUPPERCASE123"))
-        self.assertIsNotNone(auth.password_problem("NoDigitsInHere!"))
+        self.assertIsNotNone(auth.password_problem("1234567"))
+        self.assertIsNotNone(auth.password_problem("        "))
+        self.assertIsNone(auth.password_problem("pass1234"))
+        self.assertIsNone(auth.password_problem("alllower"))
         self.assertIsNone(auth.password_problem("Good-Passw0rd!"))
 
 

@@ -20,5 +20,8 @@
            autocomplete="current-password" required>
     <button class="btn" type="submit">Sign in</button>
   </form>
+  <p style="margin-top:1rem;font-size:13px">
+    <a href="{{ url_for('admin.reset_password') }}">Forgot password / Reset</a>
+  </p>
 </div>
 {% endblock %}

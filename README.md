@@ -101,6 +101,7 @@ passenger_wsgi.py       WSGI entry point (defines `application`) and receiver
 forwarder.py            One forwarder pass (run via cron)
 purge.py                One retention pass (run via cron)
 genkeys.py              Generate IP salt, session secret, and Fernet key
+reset_password.py       Reset an admin password and clear sign-in lockouts
 install_deps.py         Install requirements into the active cPanel venv
 diagnose.py             Environment and queue inspection script
 acceptance.py           End-to-end HTTP verification script

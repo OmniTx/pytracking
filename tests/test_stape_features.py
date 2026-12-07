@@ -405,6 +405,62 @@ class StapeAdminScreensTests(unittest.TestCase):
         self.assertEqual(custom["content_type"], "product")
         self.assertEqual(custom["contents"], [{"id": "SKU-1", "quantity": 2, "item_price": 49.5}])
 
+    def test_password_reset_with_recovery_key_and_change_password(self):
+        secret_key = "test-recovery-fernet-key-value"
+        admin = FakeAdmin()
+        tenants = FakeTenants()
+        stores = type("S", (), {"admin": admin, "tenants": tenants})()
+        cleared = []
+        admin.clear_failures = lambda email: cleared.append(email)
+
+        with patch("tracker.admin.get_stores", return_value=stores), \
+             patch.dict(os.environ, {
+                 "PYTRACKING_SESSION_SECRET": "s" * 40,
+                 "PYTRACKING_IP_SALT": "salt",
+                 "PYTRACKING_SECRET_KEY": secret_key,
+             }):
+            client = passenger_wsgi.application.test_client()
+            client.get("/admin/reset")
+            with client.session_transaction() as sess:
+                token = sess["csrf"]
+
+            # Wrong recovery key must fail
+            bad = client.post("/admin/reset", data={
+                "email": "a@example.com",
+                "recovery_key": "wrong-key",
+                "password": "newpass8",
+                "password_confirm": "newpass8",
+                "csrf_token": token,
+            })
+            self.assertEqual(bad.status_code, 200)
+            self.assertIn("Invalid email or recovery key", bad.get_data(as_text=True))
+
+            # Valid recovery key resets password and clears failures
+            ok = client.post("/admin/reset", data={
+                "email": "a@example.com",
+                "recovery_key": secret_key,
+                "password": "newpass8",
+                "password_confirm": "newpass8",
+                "csrf_token": token,
+            })
+            self.assertEqual(ok.status_code, 302)
+            self.assertIn("a@example.com", cleared)
+            from tracker import auth as _auth
+            self.assertTrue(_auth.verify_password(admin.users[1]["password_hash"], "newpass8"))
+
+            # Signed-in password change
+            with client.session_transaction() as sess:
+                sess["uid"] = 1
+                sess["csrf"] = "c1"
+            chg = client.post("/admin/password", data={
+                "current_password": "newpass8",
+                "password": "nextpass",
+                "password_confirm": "nextpass",
+                "csrf_token": "c1",
+            })
+            self.assertEqual(chg.status_code, 302)
+            self.assertTrue(_auth.verify_password(admin.users[1]["password_hash"], "nextpass"))
+
 
 if __name__ == "__main__":
     unittest.main()

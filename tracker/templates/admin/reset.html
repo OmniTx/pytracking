@@ -1,0 +1,24 @@
+{% extends "admin/base.html" %}
+{# SPDX-License-Identifier: Apache-2.0 #}
+{% block title %}Reset password · pytracking{% endblock %}
+{% block body %}
+<div class="panel narrow">
+  <h1 style="margin-bottom:.75rem">Reset password</h1>
+  <p class="hint">Enter your account email and your <code>PYTRACKING_SECRET_KEY</code> (from cPanel Environment variables or <code>.env</code>). This also clears any sign-in lockouts.</p>
+  {% if error %}<div class="notice notice-error">{{ error }}</div>{% endif %}
+  <form method="post" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <label for="email">Account email</label>
+    <input id="email" name="email" type="email" value="{{ email }}" autocomplete="username" required autofocus>
+    <label for="recovery_key">Recovery key (<code>PYTRACKING_SECRET_KEY</code>)</label>
+    <input id="recovery_key" name="recovery_key" type="password" autocomplete="off" required>
+    <label for="password">New password</label>
+    <input id="password" name="password" type="password" autocomplete="new-password" required>
+    <p class="hint">At least 8 characters.</p>
+    <label for="password_confirm">Confirm new password</label>
+    <input id="password_confirm" name="password_confirm" type="password" autocomplete="new-password" required>
+    <button class="btn" type="submit">Reset password</button>
+  </form>
+  <p style="margin-top:1rem;font-size:13px"><a href="{{ url_for('admin.login') }}">&larr; Back to sign in</a></p>
+</div>
+{% endblock %}

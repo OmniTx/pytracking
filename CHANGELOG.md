@@ -49,6 +49,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 
 ### Changed
 
+- Lowered admin password requirement from 12 characters with mixed-case/digit
+  rules to 8+ characters, and added easy password recovery via `/admin/reset`
+  (using `PYTRACKING_SECRET_KEY` / `PYTRACKING_RECOVERY_KEY`), `/admin/password`
+  under System, and `reset_password.py` (works in CLI or zero-arg in cPanel).
 - Updated `genkeys.py` to also generate `PYTRACKING_IP_SALT`.
 - Updated `static/test.html` to default to the active origin instead of a
   hardcoded domain.
