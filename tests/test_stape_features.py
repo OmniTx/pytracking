@@ -670,29 +670,43 @@ class StapeAdminScreensTests(unittest.TestCase):
                 sess["uid"] = 1
                 sess["csrf"] = "c5"
 
-            # Generate a server key & secret and check Copy buttons on redirect target
+            # Generate a 1-click store key pair (wk_ + sk_ + secret) — both stay visible together
             resp = client.post(
                 "/admin/settings/keys",
-                data={"csrf_token": "c5", "tenant": str(TENANT_A), "kind": "server"},
+                data={"csrf_token": "c5", "tenant": str(TENANT_A), "kind": "pair"},
                 follow_redirects=True,
             )
             self.assertEqual(resp.status_code, 200)
             html = resp.get_data(as_text=True)
-            self.assertIn('data-copy-target="new-key-value"', html)
-            self.assertIn('data-copy-target="new-key-secret"', html)
-            created = tenants.keys[TENANT_A][-1]
-            self.assertTrue(created["write_key"].startswith("sk_"))
-            self.assertEqual(len(created["write_key"]), 35)
-            self.assertEqual(len(created["server_secret"]), 64)
+            self.assertIn('data-copy-target="new-key-value-1"', html)
+            self.assertIn('data-copy-target="new-key-value-2"', html)
+            self.assertIn('data-copy-target="new-key-secret-2"', html)
+            created_wk = tenants.keys[TENANT_A][-2]
+            created_sk = tenants.keys[TENANT_A][-1]
+            self.assertTrue(created_wk["write_key"].startswith("wk_"))
+            self.assertIn(created_wk["write_key"], html)
+            self.assertTrue(created_sk["write_key"].startswith("sk_"))
+            self.assertIn(created_sk["write_key"], html)
+            self.assertEqual(len(created_sk["server_secret"]), 64)
 
-            # Reveal existing browser key once for copying without exposing signing secret
+            # Reveal existing browser key — keeps earlier pair keys in tray until Dismiss
             rev_resp = client.post(
                 "/admin/settings/keys/7/reveal",
                 data={"csrf_token": "c5", "tenant": str(TENANT_A)},
                 follow_redirects=True,
             )
             self.assertEqual(rev_resp.status_code, 200)
-            self.assertIn("wk_old_key_1234", rev_resp.get_data(as_text=True))
+            rev_html = rev_resp.get_data(as_text=True)
+            self.assertIn("wk_old_key_1234", rev_html)
+            self.assertIn(created_sk["write_key"], rev_html)
+
+            # Dismiss clears the tray cleanly
+            dis = client.post(
+                "/admin/settings/keys/dismiss",
+                data={"csrf_token": "c5", "tenant": str(TENANT_A)},
+                follow_redirects=True,
+            )
+            self.assertNotIn("wk_old_key_1234", dis.get_data(as_text=True))
 
             # Delete the old disabled key
             del_resp = client.post(

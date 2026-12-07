@@ -10,10 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 ### Added
 
 - **Write/Server key management (`tracker/admin.py`, `tracker/admin_tenants.py`, `settings.html`, `static/admin.css`)**:
-  added **Delete** (`POST /admin/settings/keys/<id>/delete`) and **Reveal**
-  (`POST /admin/settings/keys/<id>/reveal`, key ID only — signing secrets stay
-  create-only) actions, high-contrast `.key-reveal` styling, and one-click
-  **Copy** buttons on newly generated keys and HMAC signing secrets.
+  added **+ Store key pair (`wk_` + `sk_`)** one-click generation, persistent
+  multi-key banner tray with **Dismiss** (so generating/revealing keys never
+  hides earlier keys before you copy them), **Delete** and **Reveal** actions,
+  high-contrast `.key-reveal` styling, and one-click **Copy** buttons.
 - **Customizable root landing page (`GET /`, `/admin/landing`, `db/migrations/008_landing_page.sql`)**:
   - Replaced the public server-diagnostics dump at `GET /` with a clean public
     landing page that exposes no file paths, worker PIDs, route inventories, or

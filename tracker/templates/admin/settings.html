@@ -6,25 +6,35 @@
   <h1>Sources &amp; SDK <span class="muted" style="font-size:14px;font-weight:400">· {{ tenant.name }} (<code>{{ tenant.slug }}</code>)</span></h1>
 </div>
 
-{% if new_key %}
+{% if new_keys %}
 <div class="notice notice-success">
-  {% if revealed_existing %}
-    <strong>{{ new_key_kind | title }} key</strong> — copy it below (hidden again on refresh{% if new_key_kind == 'server' %}; signing secrets are only shown at creation{% endif %}):
-  {% else %}
-    <strong>New {{ new_key_kind }} key generated</strong> — copy it now, it is not shown again:
-  {% endif %}
-  <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin-top:.35rem">
-    <code class="key-reveal" id="new-key-value">{{ new_key }}</code>
-    <button type="button" class="btn btn-ghost btn-sm" data-copy-target="new-key-value">Copy</button>
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap;margin-bottom:.5rem">
+    <strong>Copy your keys below (stays visible until you click Dismiss):</strong>
+    <form method="post" action="{{ url_for('admin.key_dismiss') }}" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="tenant" value="{{ tenant.id }}">
+      <button type="submit" class="btn btn-ghost btn-sm">Dismiss</button>
+    </form>
   </div>
-  {% if new_key_secret %}
-  <div style="margin-top:.65rem">Signing secret (used for server-to-server &amp; webhook HMAC verification):</div>
-  <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin-top:.35rem">
-    <code class="key-reveal" id="new-key-secret">{{ new_key_secret }}</code>
-    <button type="button" class="btn btn-ghost btn-sm" data-copy-target="new-key-secret">Copy</button>
+  {% for item in new_keys %}
+  <div style="padding:.6rem 0;{% if not loop.first %}border-top:1px solid #a7f0ba;{% endif %}">
+    <div style="font-weight:600;font-size:12.5px">
+      {% if item.kind == 'browser' %}Browser Write Key (<code>wk_...</code>){% else %}Server / Webhook Key (<code>sk_...</code>){% endif %}
+      {% if item.revealed %}<span class="muted" style="font-weight:400">(revealed)</span>{% endif %}
+    </div>
+    <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin-top:.35rem">
+      <code class="key-reveal" id="new-key-value-{{ loop.index }}">{{ item.key }}</code>
+      <button type="button" class="btn btn-ghost btn-sm" data-copy-target="new-key-value-{{ loop.index }}">Copy</button>
+    </div>
+    {% if item.secret %}
+    <div style="margin-top:.55rem;font-weight:600;font-size:12.5px">Signing secret (copy now — shown once at creation):</div>
+    <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin-top:.35rem">
+      <code class="key-reveal" id="new-key-secret-{{ loop.index }}">{{ item.secret }}</code>
+      <button type="button" class="btn btn-ghost btn-sm" data-copy-target="new-key-secret-{{ loop.index }}">Copy</button>
+    </div>
+    {% endif %}
   </div>
-  <p class="hint">For server-to-server calls, sign <code>timestamp + "." + raw_body</code> with HMAC-SHA256 and pass <code>X-PT-Timestamp</code> and <code>X-PT-Signature</code>. For WooCommerce/Shopify/Stripe webhooks, paste this secret as the webhook signing secret.</p>
-  {% endif %}
+  {% endfor %}
 </div>
 {% endif %}
 
@@ -44,7 +54,13 @@
         <form method="post" action="{{ url_for('admin.key_new') }}" class="inline">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <input type="hidden" name="tenant" value="{{ tenant.id }}">
-          <button class="btn btn-sm" type="submit">+ Browser key</button>
+          <input type="hidden" name="kind" value="pair">
+          <button class="btn btn-sm" type="submit">+ Store key pair (wk_ + sk_)</button>
+        </form>
+        <form method="post" action="{{ url_for('admin.key_new') }}" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="tenant" value="{{ tenant.id }}">
+          <button class="btn btn-ghost btn-sm" type="submit">+ Browser key</button>
         </form>
         <form method="post" action="{{ url_for('admin.key_new') }}" class="inline">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

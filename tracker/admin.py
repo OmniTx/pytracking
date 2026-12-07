@@ -1285,15 +1285,29 @@ def settings():
         key["masked"] = masking.mask_key(key["write_key"])
     from . import webhooks
 
+    new_keys = list(session.get("new_keys") or [])
+    legacy_key = session.pop("new_key", None)
+    if legacy_key:
+        new_keys.append({
+            "key": legacy_key,
+            "kind": session.pop("new_key_kind", "browser"),
+            "secret": session.pop("new_key_secret", None),
+            "revealed": bool(session.pop("revealed_existing", False)),
+        })
+
     return render_template(
         "admin/settings.html", keys=keys,
         origins=stores.tenants.list_origins(tenant_id),
-        new_key=session.pop("new_key", None),
-        new_key_kind=session.pop("new_key_kind", None),
-        new_key_secret=session.pop("new_key_secret", None),
-        revealed_existing=session.pop("revealed_existing", False),
+        new_keys=new_keys,
         webhook_providers=webhooks.SUPPORTED_PROVIDERS,
         tenant=_tenant_record(tenant_id))
+
+
+def _push_key_tray(entry):
+    """Append *entry* to the session's visible key tray without dropping prior keys."""
+    tray = [item for item in (session.get("new_keys") or []) if item.get("key") != entry.get("key")]
+    tray.append(entry)
+    session["new_keys"] = tray[-6:]
 
 
 @bp.route("/settings/keys", methods=["POST"])
@@ -1309,17 +1323,28 @@ def key_new():
     if tenant_id is None:
         flash("Pick a tenant first.", "warning")
         return redirect(url_for("admin.overview"))
+    req_kind = (request.form.get("kind") or "browser").strip().lower()
+    stores = get_stores()
+
+    if req_kind == "pair":
+        wk = "wk_" + secrets.token_hex(16)
+        sk = "sk_" + secrets.token_hex(16)
+        secret = secrets.token_hex(32)
+        stores.tenants.add_key(tenant_id, wk, kind="browser", server_secret=None)
+        stores.tenants.add_key(tenant_id, sk, kind="server", server_secret=secret)
+        _push_key_tray({"key": wk, "kind": "browser", "secret": None, "revealed": False})
+        _push_key_tray({"key": sk, "kind": "server", "secret": secret, "revealed": False})
+        audit("key.create", "tenant_key", None, "browser+server pair")
+        return redirect(url_for("admin.settings", tenant=tenant_id))
+
     # A server key authenticates by HMAC instead of an Origin header, so it
     # needs a second secret that the caller signs with.
-    kind = "server" if request.form.get("kind") == "server" else "browser"
+    kind = "server" if req_kind == "server" else "browser"
     write_key = ("wk_" if kind == "browser" else "sk_") + secrets.token_hex(16)
     server_secret = secrets.token_hex(32) if kind == "server" else None
-    get_stores().tenants.add_key(tenant_id, write_key, kind=kind,
-                                 server_secret=server_secret)
-    # Shown once on the next page, then dropped from the session.
-    session["new_key"] = write_key
-    session["new_key_kind"] = kind
-    session["new_key_secret"] = server_secret
+    stores.tenants.add_key(tenant_id, write_key, kind=kind,
+                           server_secret=server_secret)
+    _push_key_tray({"key": write_key, "kind": kind, "secret": server_secret, "revealed": False})
     audit("key.create", "tenant_key", None,
           "{0} key".format(kind))
     return redirect(url_for("admin.settings", tenant=tenant_id))
@@ -1345,7 +1370,7 @@ def key_toggle(key_id):
 @bp.route("/settings/keys/<int:key_id>/reveal", methods=["POST"])
 @login_required
 def key_reveal(key_id):
-    """Reveal a key's ``wk_``/``sk_`` identifier once for copying (never the signing secret)."""
+    """Reveal a key's ``wk_``/``sk_`` identifier in the banner tray for copying."""
     if not require_csrf():
         flash("Your session expired. Try again.", "error")
         return redirect(url_for("admin.settings"))
@@ -1356,11 +1381,30 @@ def key_reveal(key_id):
     if not rows:
         flash("Key not found.", "warning")
         return redirect(url_for("admin.settings", tenant=tenant_id))
-    session["new_key"] = rows[0]["write_key"]
-    session["new_key_kind"] = rows[0].get("kind") or "browser"
-    session["new_key_secret"] = None
-    session["revealed_existing"] = True
+    _push_key_tray({
+        "key": rows[0]["write_key"],
+        "kind": rows[0].get("kind") or "browser",
+        "secret": None,
+        "revealed": True,
+    })
     audit("key.reveal", "tenant_key", key_id)
+    return redirect(url_for("admin.settings", tenant=tenant_id))
+
+
+@bp.route("/settings/keys/dismiss", methods=["POST"])
+@login_required
+def key_dismiss():
+    """Clear revealed/newly-generated keys from the session banner."""
+    if not require_csrf():
+        flash("Your session expired. Try again.", "error")
+        return redirect(url_for("admin.settings"))
+    tenant_id = scoped_tenant(current_user(),
+                              request.form.get("tenant", type=int))
+    session.pop("new_keys", None)
+    session.pop("new_key", None)
+    session.pop("new_key_kind", None)
+    session.pop("new_key_secret", None)
+    session.pop("revealed_existing", None)
     return redirect(url_for("admin.settings", tenant=tenant_id))
 
 
