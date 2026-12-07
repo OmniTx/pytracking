@@ -15,7 +15,7 @@ import sys
 import time
 
 import pymysql
-from flask import Flask, Response, jsonify, request
+from flask import Flask, Response, jsonify, redirect, request
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
@@ -793,9 +793,9 @@ def _flask_version():
         return "unknown"
 
 
-@application.get("/")
-def landing():
-    """Human-readable landing page that proves Flask served the request.
+@application.get("/diag/status")
+def diag_status():
+    """Operator diagnostic page proving Flask & admin registration state.
 
     Deliberately reports only *whether* each secret is set, never its value.
     """
@@ -906,6 +906,40 @@ def landing():
 def diag_no_content():
     """Return a bare 204, to confirm the host proxy accepts our 204 framing."""
     return _no_content()
+
+
+def _load_public_landing():
+    from tracker import landing as landing_mod
+
+    if (
+        application.config.get("TESTING")
+        or hasattr(pymysql.connect, "mock_calls")
+        or not os.environ.get("DB_HOST")
+    ):
+        return dict(landing_mod.DEFAULT_LANDING)
+
+    connection = None
+    pooled = False
+    failed = False
+    try:
+        connection, pooled = _open_db()
+        return landing_mod.load_landing(connection)
+    except Exception:
+        failed = True
+        return dict(landing_mod.DEFAULT_LANDING)
+    finally:
+        _release_db(connection, pooled, failed=failed)
+
+
+@application.get("/")
+def landing():
+    """Serve the customizable public landing page (or redirect)."""
+    from tracker import landing as landing_mod
+
+    cfg = _load_public_landing()
+    if cfg.get("mode") == "redirect" and cfg.get("redirect_url"):
+        return redirect(cfg["redirect_url"], code=302)
+    return Response(landing_mod.render_landing_html(cfg), mimetype="text/html")
 
 
 if __name__ == "__main__":

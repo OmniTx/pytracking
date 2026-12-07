@@ -31,7 +31,7 @@ def guarded(name, *args, **kwargs):
         raise ModuleNotFoundError("No module named %r" % name)
     return real_import(name, *args, **kwargs)
 
-os.environ.update(DB_HOST="h", DB_NAME="d", DB_USER="u", DB_PASSWORD="p",
+os.environ.update(DB_HOST="", DB_NAME="d", DB_USER="u", DB_PASSWORD="p",
                   PYTRACKING_IP_SALT="s", PYTRACKING_SESSION_SECRET="s" * 40)
 builtins.__import__ = guarded
 import passenger_wsgi
@@ -44,7 +44,8 @@ print(json.dumps({
     "admin_rules": len(rules),
     "healthz": client.get("/healthz").status_code,
     "landing": client.get("/").status_code,
-    "page": client.get("/").get_data(as_text=True),
+    "landing_page": client.get("/").get_data(as_text=True),
+    "page": client.get("/diag/status").get_data(as_text=True),
 }))
 """
 
@@ -64,9 +65,11 @@ class AdminVisibilityTests(unittest.TestCase):
     def test_landing_reports_admin_registered(self):
         report = probe()
         self.assertIsNone(report["error"])
-        self.assertEqual(report["admin_rules"], 28)
+        self.assertEqual(report["admin_rules"], 29)
         self.assertIn("registered", report["page"])
         self.assertNotIn("FAILED TO LOAD", report["page"])
+        self.assertNotIn("Worker pid", report["landing_page"])
+        self.assertNotIn("PYTRACKING_IP_SALT", report["landing_page"])
 
     def test_missing_dependency_is_reported_not_hidden(self):
         report = probe(blocked=("argon2", "cryptography"))

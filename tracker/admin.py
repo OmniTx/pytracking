@@ -1615,6 +1615,72 @@ def opinions():
     return render_template("admin/audit.html", rows=rows, tenant=None)
 
 
+@bp.route("/landing", methods=["GET", "POST"])
+@super_required
+def landing_settings():
+    """Edit the customizable public landing page served at ``GET /``."""
+    from . import landing
+
+    stores = get_stores()
+    if request.method == "POST":
+        if not require_csrf():
+            flash("Your session expired. Try again.", "error")
+            return redirect(url_for("admin.landing_settings"))
+        if request.form.get("action") == "reset":
+            saved = stores.admin.save_landing(dict(landing.DEFAULT_LANDING))
+            audit("landing.reset", "site_settings", None, saved["mode"])
+            flash("Landing page reset to default.", "success")
+            return redirect(url_for("admin.landing_settings"))
+
+        mode = (request.form.get("mode") or "page").strip().lower()
+        redirect_url = (request.form.get("redirect_url") or "").strip()
+        if mode == "redirect" and not (
+            redirect_url.lower().startswith("https://")
+            or redirect_url.lower().startswith("http://")
+        ):
+            flash("Redirect URL must start with https:// or http://.", "error")
+            cfg = landing.normalize_landing({
+                **request.form.to_dict(),
+                "show_admin_link": bool(request.form.get("show_admin_link")),
+            })
+            return render_template("admin/landing.html", cfg=cfg, tenant=None)
+
+        payload = {
+            "mode": mode,
+            "title": request.form.get("title", ""),
+            "badge": request.form.get("badge", ""),
+            "headline": request.form.get("headline", ""),
+            "description": request.form.get("description", ""),
+            "cta_label": request.form.get("cta_label", ""),
+            "cta_url": request.form.get("cta_url", ""),
+            "footer": request.form.get("footer", ""),
+            "show_admin_link": bool(request.form.get("show_admin_link")),
+            "redirect_url": redirect_url,
+            "custom_html": request.form.get("custom_html", ""),
+        }
+        try:
+            saved = stores.admin.save_landing(payload)
+        except Exception as exc:
+            flash(
+                "Could not save landing page settings (run db/run_migration.py to apply 008_landing_page.sql): {0}".format(
+                    type(exc).__name__
+                ),
+                "error",
+            )
+            return render_template(
+                "admin/landing.html",
+                cfg=landing.normalize_landing(payload),
+                tenant=None,
+            )
+        audit("landing.save", "site_settings", None, "mode=" + saved["mode"])
+        flash("Landing page updated.", "success")
+        return redirect(url_for("admin.landing_settings"))
+
+    get_fn = getattr(stores.admin, "get_landing", None)
+    cfg = get_fn() if get_fn is not None else dict(landing.DEFAULT_LANDING)
+    return render_template("admin/landing.html", cfg=cfg, tenant=None)
+
+
 if __name__ == "__main__":  # pragma: no cover
     pass
 

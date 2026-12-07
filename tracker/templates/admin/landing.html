@@ -1,0 +1,92 @@
+{% extends "admin/base.html" %}
+{# SPDX-License-Identifier: Apache-2.0 #}
+{% block title %}Landing Page · pytracking{% endblock %}
+{% block body %}
+<div class="page-head">
+  <h1>Public Landing Page</h1>
+  <a class="btn btn-ghost" href="/" target="_blank" rel="noopener">Open root URL (/)</a>
+</div>
+
+<div class="panel" style="max-width:48rem">
+  <p class="hint" style="margin-bottom:1rem">
+    Customize what visitors see when opening <code>{{ request.url_root }}</code>. Internal server status &amp; environment checks stay private (moved to <code>/diag/status</code>).
+  </p>
+
+  <form method="post" action="{{ url_for('admin.landing_settings') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+    <label>Root URL Behavior
+      <select name="mode" id="landing-mode" onchange="toggleLandingMode()">
+        <option value="page" {% if cfg.mode == 'page' %}selected{% endif %}>Built-in clean landing page (editable below)</option>
+        <option value="redirect" {% if cfg.mode == 'redirect' %}selected{% endif %}>Redirect visitors (302) to storefront / website</option>
+        <option value="custom_html" {% if cfg.mode == 'custom_html' %}selected{% endif %}>Custom HTML document</option>
+      </select>
+    </label>
+
+    <div id="mode-page" style="{% if cfg.mode != 'page' %}display:none{% endif %}">
+      <div class="grid-2" style="margin-top:.75rem">
+        <label>Browser Page Title
+          <input type="text" name="title" value="{{ cfg.title }}" maxlength="120" placeholder="First-Party Measurement Endpoint">
+        </label>
+        <label>Status Badge (optional)
+          <input type="text" name="badge" value="{{ cfg.badge }}" maxlength="60" placeholder="Service Active">
+        </label>
+      </div>
+
+      <label>Headline
+        <input type="text" name="headline" value="{{ cfg.headline }}" maxlength="180" placeholder="First-Party Analytics & Measurement">
+      </label>
+
+      <label>Description
+        <textarea name="description" rows="4" maxlength="1000" placeholder="This domain serves first-party storefront telemetry...">{{ cfg.description }}</textarea>
+      </label>
+
+      <div class="grid-2">
+        <label>Button Label (optional)
+          <input type="text" name="cta_label" value="{{ cfg.cta_label }}" maxlength="60" placeholder="Visit Storefront">
+        </label>
+        <label>Button URL (optional, https://...)
+          <input type="url" name="cta_url" value="{{ cfg.cta_url }}" maxlength="500" placeholder="https://example.com">
+        </label>
+      </div>
+
+      <label>Footer Note (optional)
+        <input type="text" name="footer" value="{{ cfg.footer }}" maxlength="200" placeholder="First-party analytics">
+      </label>
+
+      <label class="checkbox" style="margin-top:.75rem">
+        <input type="checkbox" name="show_admin_link" value="1" {% if cfg.show_admin_link %}checked{% endif %}>
+        Show subtle "Admin sign in" link in landing page footer
+      </label>
+    </div>
+
+    <div id="mode-redirect" style="margin-top:.75rem;{% if cfg.mode != 'redirect' %}display:none{% endif %}">
+      <label>Redirect Destination URL (https:// or http://)
+        <input type="url" name="redirect_url" value="{{ cfg.redirect_url }}" maxlength="500" placeholder="https://shop.example.com">
+      </label>
+      <p class="hint">Visitors opening <code>{{ request.url_root }}</code> will be redirected cleanly; SDK (<code>/m/sdk.js</code>), collector (<code>/c/ev</code>), and <code>/admin</code> continue working normally.</p>
+    </div>
+
+    <div id="mode-custom" style="margin-top:.75rem;{% if cfg.mode != 'custom_html' %}display:none{% endif %}">
+      <label>Full Custom HTML
+        <textarea name="custom_html" rows="12" style="font-family:var(--mono);font-size:12.5px" placeholder="<!doctype html><html>...</html>">{{ cfg.custom_html }}</textarea>
+      </label>
+      <p class="hint">Served verbatim at <code>GET /</code> as <code>text/html</code>. Falls back to the clean default page if left empty.</p>
+    </div>
+
+    <div class="actions" style="margin-top:1.25rem;display:flex;gap:.75rem;flex-wrap:wrap">
+      <button class="btn" type="submit">Save landing page</button>
+      <button class="btn btn-ghost" type="submit" name="action" value="reset">Reset to default</button>
+    </div>
+  </form>
+</div>
+
+<script>
+function toggleLandingMode() {
+  var m = document.getElementById("landing-mode").value;
+  document.getElementById("mode-page").style.display = (m === "page") ? "" : "none";
+  document.getElementById("mode-redirect").style.display = (m === "redirect") ? "" : "none";
+  document.getElementById("mode-custom").style.display = (m === "custom_html") ? "" : "none";
+}
+</script>
+{% endblock %}

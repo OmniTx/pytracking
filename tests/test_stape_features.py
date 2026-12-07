@@ -567,6 +567,70 @@ class StapeAdminScreensTests(unittest.TestCase):
             self.assertEqual(resp.status_code, 302)
             self.assertIn("delivery.flush", [a["action"] for a in admin.audit_rows])
 
+    def test_customizable_landing_page_and_admin_editor(self):
+        from tracker import landing as landing_mod
+
+        saved_store = {}
+        admin = FakeAdmin()
+        admin.users[1] = user(1, role="super_admin", tenant_id=None)
+        admin.get_landing = lambda: dict(saved_store or landing_mod.DEFAULT_LANDING)
+
+        def save_landing(data):
+            clean = landing_mod.normalize_landing(data)
+            saved_store.clear()
+            saved_store.update(clean)
+            return clean
+
+        admin.save_landing = save_landing
+        tenants = FakeTenants()
+        stores = type("S", (), {"admin": admin, "tenants": tenants})()
+
+        with patch("tracker.admin.get_stores", return_value=stores), \
+             patch.dict(os.environ, {
+                 "PYTRACKING_SESSION_SECRET": "s" * 40,
+                 "PYTRACKING_IP_SALT": "salt",
+             }):
+            client = passenger_wsgi.application.test_client()
+            with client.session_transaction() as sess:
+                sess["uid"] = 1
+                sess["csrf"] = "c4"
+
+            resp = client.get("/admin/landing")
+            self.assertEqual(resp.status_code, 200)
+            self.assertIn("Public Landing Page", resp.get_data(as_text=True))
+
+            # Save custom page content (blocks javascript: CTA URL safely)
+            save = client.post("/admin/landing", data={
+                "csrf_token": "c4",
+                "mode": "page",
+                "title": "Store Telemetry",
+                "badge": "Online",
+                "headline": "Example Storefront",
+                "description": "First-party analytics node.",
+                "cta_label": "Shop Now",
+                "cta_url": "https://shop.example.com",
+                "footer": "Example Store",
+            })
+            self.assertEqual(save.status_code, 302)
+            self.assertEqual(saved_store["headline"], "Example Storefront")
+            self.assertEqual(saved_store["cta_url"], "https://shop.example.com")
+
+            # Verify public GET / renders customized content without server leaks
+            with patch("passenger_wsgi._load_public_landing", side_effect=admin.get_landing):
+                pub = client.get("/")
+                self.assertEqual(pub.status_code, 200)
+                text = pub.get_data(as_text=True)
+                self.assertIn("Example Storefront", text)
+                self.assertIn("https://shop.example.com", text)
+                self.assertNotIn("Worker pid", text)
+                self.assertNotIn("DB_PASSWORD", text)
+
+                # Switch to redirect mode
+                admin.save_landing({"mode": "redirect", "redirect_url": "https://shop.example.com"})
+                redir = client.get("/")
+                self.assertEqual(redir.status_code, 302)
+                self.assertEqual(redir.headers["Location"], "https://shop.example.com")
+
 
 if __name__ == "__main__":
     unittest.main()

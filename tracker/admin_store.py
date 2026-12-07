@@ -226,6 +226,18 @@ class AdminStore:
                 for row in cursor.fetchall()
             ]
 
+    # -- site settings (landing page) -------------------------------------
+
+    def get_landing(self):
+        from . import landing
+
+        return landing.load_landing(self.connection)
+
+    def save_landing(self, data):
+        from . import landing
+
+        return landing.save_landing(self.connection, data)
+
 
 def _user_row(row):
     if row is None:

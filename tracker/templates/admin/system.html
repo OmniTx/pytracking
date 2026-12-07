@@ -65,8 +65,17 @@
   </div>
 </div>
 
-<div class="panel" style="max-width:34rem">
-  <h2>Account &amp; Password</h2>
-  <p class="hint">Update your name, username, email, or password on your <a href="{{ url_for('admin.profile', tenant=tenant.id if tenant else None) }}">Profile</a> page.</p>
+<div class="grid-2">
+  <div class="panel">
+    <h2>Account &amp; Password</h2>
+    <p class="hint">Update your name, username, email, or password on your <a href="{{ url_for('admin.profile', tenant=tenant.id if tenant else None) }}">Profile</a> page.</p>
+  </div>
+
+  {% if super_admin %}
+  <div class="panel">
+    <h2>Public Landing Page</h2>
+    <p class="hint">Customize what visitors see at the root domain (<code>/</code>) — clean status page, storefront redirect, or custom HTML — via the <a href="{{ url_for('admin.landing_settings') }}">Landing Page</a> editor.</p>
+  </div>
+  {% endif %}
 </div>
 {% endblock %}
