@@ -98,7 +98,8 @@ class MySQLStore:
         with self.connection.cursor() as cursor:
             cursor.execute(
                 "SELECT id, tenant_id, event_id, name, received_at, payload_json, "
-                "       user_agent, source_origin, consent_state "
+                "       user_agent, source_origin, consent_state, client_ip, "
+                "       consent_signals "
                 "FROM events WHERE id = %s",
                 (event_row_id,),
             )
@@ -112,6 +113,12 @@ class MySQLStore:
                 payload = json.loads(row[5])
             except (TypeError, ValueError):
                 payload = {}
+        signals = None
+        if row[10]:
+            try:
+                signals = json.loads(row[10])
+            except (TypeError, ValueError):
+                signals = None
         return {
             "row_id": row[0],
             "tenant_id": row[1],
@@ -123,6 +130,8 @@ class MySQLStore:
             "user_agent": row[6],
             "source_origin": row[7],
             "consent_state": row[8],
+            "client_ip": row[9],
+            "consent_signals": signals if isinstance(signals, dict) else {},
         }
 
     def load_destination(self, destination_id):
@@ -153,6 +162,22 @@ class MySQLStore:
                 "    claim_token = NULL, locked_until = NULL "
                 "WHERE id = %s",
                 (status_code, delivery_id),
+            )
+        self.connection.commit()
+
+    def mark_suppressed(self, delivery_id, reason):
+        """Close a delivery that an adapter chose not to send.
+
+        Not 'dead': nothing failed, and it must not appear in the dead-letter
+        queue as if it had.
+        """
+        with self.connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE deliveries SET status = 'suppressed', "
+                "    last_error = %s, last_status_code = NULL, "
+                "    claim_token = NULL, locked_until = NULL "
+                "WHERE id = %s",
+                (reason, delivery_id),
             )
         self.connection.commit()
 

@@ -284,22 +284,23 @@ class TenantStore:
     def list_keys(self, tenant_id):
         with self.connection.cursor() as cursor:
             cursor.execute(
-                "SELECT id, write_key, active, created_at FROM tenant_keys "
+                "SELECT id, write_key, active, created_at, kind FROM tenant_keys "
                 "WHERE tenant_id = %s ORDER BY id",
                 (tenant_id,),
             )
             return [
                 {"id": row[0], "write_key": row[1], "active": bool(row[2]),
-                 "created_at": row[3]}
+                 "created_at": row[3], "kind": row[4] or "browser"}
                 for row in cursor.fetchall()
             ]
 
-    def add_key(self, tenant_id, write_key):
+    def add_key(self, tenant_id, write_key, kind="browser", server_secret=None):
         with self.connection.cursor() as cursor:
             cursor.execute(
-                "INSERT INTO tenant_keys (tenant_id, write_key, active) "
-                "VALUES (%s, %s, 1)",
-                (tenant_id, write_key),
+                "INSERT INTO tenant_keys "
+                "(tenant_id, write_key, active, kind, server_secret) "
+                "VALUES (%s, %s, 1, %s, %s)",
+                (tenant_id, write_key, kind, server_secret),
             )
             key_id = cursor.lastrowid
         self.connection.commit()

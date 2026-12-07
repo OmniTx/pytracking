@@ -8,8 +8,12 @@ from .base import (
     RETRY,
     META_EVENT_NAMES,
     Adapter,
+    client_ip,
+    client_user_agent,
+    consent_denied,
     custom_data,
     event_time,
+    fbc_from_fbclid,
     post_json,
     source,
     user_data,
@@ -17,7 +21,8 @@ from .base import (
 
 #: Fields the Events API accepts inside user_data. Anything else in the stored
 #: payload is not forwarded, so an unexpected key cannot leak.
-_META_USER_FIELDS = ("em", "ph", "fbp", "fbc", "client_user_agent", "country", "zip")
+_META_USER_FIELDS = ("em", "ph", "fbp", "fbc", "client_user_agent", "country",
+                     "zip", "fn", "ln", "ct", "st", "external_id")
 
 #: Meta reports throttling and transient trouble as HTTP 400 with an error
 #: code in the body, so status alone would dead-letter a retryable failure.
@@ -42,6 +47,27 @@ class MetaAdapter(Adapter):
 
     def map(self, event):
         data = user_data(event)
+        # Consent Mode v2: Meta may not receive personal data for advertising
+        # when ad_user_data was denied. Checked here rather than in the caller
+        # so every path into map() is covered.
+        if consent_denied(event, "ad_user_data"):
+            return None
+        forwarded = {
+            key: data[key]
+            for key in _META_USER_FIELDS
+            if data.get(key)
+        }
+        # Fill the match keys that the request carries but the payload does
+        # not, without overwriting anything the page supplied.
+        if not forwarded.get("client_user_agent"):
+            agent = client_user_agent(event)
+            if agent:
+                forwarded["client_user_agent"] = agent
+        if not forwarded.get("fbc"):
+            derived = fbc_from_fbclid(event)
+            if derived:
+                forwarded["fbc"] = derived
+
         payload = {
             "data": [
                 {
@@ -51,17 +77,18 @@ class MetaAdapter(Adapter):
                     "event_id": event["event_id"],
                     "event_time": event_time(event),
                     "action_source": "website",
-                    "user_data": {
-                        key: data[key]
-                        for key in _META_USER_FIELDS
-                        if data.get(key)
-                    },
+                    "user_data": forwarded,
                     "custom_data": custom_data(event),
                 }
             ],
             # In the body rather than the query string, so it stays out of URLs.
             "access_token": self.access_token,
         }
+        # Meta uses the visitor's address as a match key (D37). Sent only when
+        # it was actually captured, so older rows still produce a valid call.
+        ip = client_ip(event)
+        if ip:
+            payload["data"][0]["user_data"]["client_ip_address"] = ip
         url = source(event).get("url")
         if url:
             payload["data"][0]["event_source_url"] = url

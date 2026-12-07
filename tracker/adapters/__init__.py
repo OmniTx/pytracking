@@ -1,26 +1,37 @@
 # SPDX-License-Identifier: Apache-2.0
 """Adapter registry.
 
-Built-in adapters cover Meta, GA4 and TikTok. Private add-ons can register
-themselves under the ``tracker.adapters`` entry-point group and are loaded on
-demand, so the core never imports them directly (plan.md line 9).
+Built-in adapters cover the platforms this project actually targets. Private
+add-ons can register themselves under the ``tracker.adapters`` entry-point group
+and are loaded on demand, so the core never imports them directly.
 """
 
 from .base import (  # noqa: F401  (re-exported for callers)
     DEAD,
     RETRY,
     SUCCESS,
+    SUPPRESSED,
     Adapter,
     post_json,
 )
 from .ga4 import GA4Adapter
+from .google_ads import GoogleAdsAdapter
+from .klaviyo import KlaviyoAdapter
+from .linkedin import LinkedInAdapter
 from .meta import MetaAdapter
+from .pinterest import PinterestAdapter
+from .snap import SnapAdapter
 from .tiktok import TikTokAdapter
 
 BUILTIN_ADAPTERS = {
     MetaAdapter.type: MetaAdapter,
     GA4Adapter.type: GA4Adapter,
     TikTokAdapter.type: TikTokAdapter,
+    KlaviyoAdapter.type: KlaviyoAdapter,
+    PinterestAdapter.type: PinterestAdapter,
+    SnapAdapter.type: SnapAdapter,
+    LinkedInAdapter.type: LinkedInAdapter,
+    GoogleAdsAdapter.type: GoogleAdsAdapter,
 }
 
 ENTRY_POINT_GROUP = "tracker.adapters"

@@ -9,19 +9,27 @@
 
 {% if new_key %}
 <div class="notice notice-success">
-  New write key — copy it now, it is not shown again:
+  New {{ new_key_kind }} key — copy it now, it is not shown again:
   <br><code class="key-reveal">{{ new_key }}</code>
+  {% if new_key_secret %}
+  <br>Signing secret (server keys only):
+  <br><code class="key-reveal">{{ new_key_secret }}</code>
+  <p class="hint">Sign <code>timestamp + "." + raw_body</code> with HMAC-SHA256
+  and send <code>X-PT-Timestamp</code> and <code>X-PT-Signature</code>. Requests
+  more than 5 minutes off the server clock are refused.</p>
+  {% endif %}
 </div>
 {% endif %}
 
 <div class="panel">
   <h2>Write keys</h2>
   <table class="table">
-    <thead><tr><th>Key</th><th>Active</th><th>Created</th><th></th></tr></thead>
+    <thead><tr><th>Key</th><th>Kind</th><th>Active</th><th>Created</th><th></th></tr></thead>
     <tbody>
       {% for key in keys %}
       <tr>
         <td><code>{{ key.masked }}</code></td>
+        <td><span class="pill pill-{{ 'active' if key.kind == 'browser' else 'disabled' }}">{{ key.kind }}</span></td>
         <td><span class="pill pill-{{ 'active' if key.active else 'disabled' }}">{{ 'yes' if key.active else 'no' }}</span></td>
         <td class="muted">{{ key.created_at }}</td>
         <td>
@@ -32,14 +40,22 @@
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="4" class="empty">No keys.</td></tr>
+      <tr><td colspan="5" class="empty">No keys.</td></tr>
       {% endfor %}
     </tbody>
   </table>
   <form method="post" action="{{ url_for('admin.key_new') }}" class="inline">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <button class="btn" type="submit">Generate a new key</button>
+    <button class="btn" type="submit">Generate a browser key</button>
   </form>
+  <form method="post" action="{{ url_for('admin.key_new') }}" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="kind" value="server">
+    <button class="btn btn-ghost" type="submit">Generate a server key</button>
+  </form>
+  <p class="hint">A browser key is used by the SDK and is checked against the
+  allowed origins. A server key signs its requests instead, for PHP, a server
+  container, or a webhook — no origin check, because a server has no origin.</p>
 </div>
 
 <div class="panel">

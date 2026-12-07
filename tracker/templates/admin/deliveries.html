@@ -5,7 +5,7 @@
 <h1>Deliveries</h1>
 
 <div class="tabs">
-  {% for option in ['all', 'pending', 'delivered', 'dead'] %}
+  {% for option in ['all', 'pending', 'delivered', 'dead', 'suppressed'] %}
   <a class="tab {% if option == selected %}active{% endif %}"
      href="{{ url_for('admin.deliveries', tenant=tenant.id if tenant else None, status=None if option == 'all' else option) }}">
     {{ option|capitalize }}

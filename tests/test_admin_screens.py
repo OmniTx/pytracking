@@ -170,10 +170,16 @@ class FakeTenants:
 
     def list_keys(self, tenant_id):
         return [{"id": 1, "write_key": "wk_0123456789abcdef", "active": True,
-                 "created_at": "2026-01-01"}]
+                 "created_at": "2026-01-01", "kind": "browser"}]
 
-    def add_key(self, tenant_id, write_key):
-        self.calls.append(("add_key", tenant_id))
+    def add_key(self, tenant_id, write_key, kind="browser", server_secret=None):
+        self.calls.append(("add_key", tenant_id, kind))
+        # A server key without a secret could never authenticate, so the caller
+        # must always supply one; asserting here keeps that honest.
+        if kind == "server":
+            assert server_secret, "server key created without a secret"
+        else:
+            assert server_secret is None, "browser key should carry no secret"
         return 5
 
     def set_key_active(self, key_id, tenant_id, active):
@@ -353,13 +359,19 @@ class AdminScreenTests(unittest.TestCase):
         self.login(user(tenant_id=TENANT_A))
         response = self.client.post("/admin/settings/keys")
         self.assertEqual(response.status_code, 302)
-        self.assertNotIn(("add_key", TENANT_A), self.tenants.calls)
+        self.assertNotIn(("add_key", TENANT_A, "browser"), self.tenants.calls)
 
     def test_post_with_csrf_generates_a_key(self):
         self.login(user(tenant_id=TENANT_A))
         self.client.post("/admin/settings/keys",
                          data={"csrf_token": self.csrf()})
-        self.assertIn(("add_key", TENANT_A), self.tenants.calls)
+        self.assertIn(("add_key", TENANT_A, "browser"), self.tenants.calls)
+
+    def test_server_key_carries_a_signing_secret(self):
+        self.login(user(tenant_id=TENANT_A))
+        self.client.post("/admin/settings/keys",
+                         data={"csrf_token": self.csrf(), "kind": "server"})
+        self.assertIn(("add_key", TENANT_A, "server"), self.tenants.calls)
 
     def test_origin_must_be_a_bare_origin(self):
         self.login(user(tenant_id=TENANT_A))

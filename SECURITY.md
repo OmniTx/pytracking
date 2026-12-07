@@ -33,9 +33,21 @@ Recorded here so a report can be judged against intent rather than guesswork.
   is written. Fail-closed: no configured origins means no writes.
 - Bodies over 16 KB are rejected with 413.
 - `(tenant_id, event_id)` is unique, so a replay stores one row.
-- The client IP is stored only as an HMAC-SHA256 digest; the raw address is
-  never persisted. See `DECISIONS.md` D10, D11.
+- **The visitor's IP is stored in clear** (`events.client_ip`) because Meta and
+  GA4 use it as a match key. An HMAC-SHA256 digest is stored alongside it. This
+  supersedes the original hash-only rule: read D37 before deploying to a tenant
+  that promises otherwise. Retention (90 days by default) is what bounds it.
+- Consent Mode v2 signals are honoured per destination, and a withheld event is
+  closed as `suppressed` rather than sent (D37).
 - The write key is stripped from the stored payload (D15).
+
+**Server keys**
+- A key with `kind = 'server'` bypasses the origin check and authenticates by
+  HMAC instead (D36). That weakens the guarantee for that key alone: it is a
+  bearer credential, so treat `sk_` keys like a database password.
+- The signed text includes a timestamp that must be within five minutes, so a
+  captured request cannot be replayed. Signature comparison is constant-time.
+- A server key with no secret configured is refused, not accepted unchecked.
 
 **Credentials**
 - Destination configs are encrypted at rest with Fernet, keyed from
@@ -90,3 +102,11 @@ has actually gone wrong on this project or on the host it runs on.
 - [ ] `acceptance.py` and `diagnose.py` removed from the served tree.
 - [ ] HTTPS enforced; `SESSION_COOKIE_SECURE` stays on.
 - [ ] Backups taken of the database **and** `PYTRACKING_SECRET_KEY` together.
+- [ ] Reviewed that `events.client_ip` holds real addresses, and that the
+      retention window is acceptable for the privacy promise you make (D37).
+- [ ] Any `sk_` server key is scoped to one integration, and `server_secret` is
+      kept out of the repository and out of logs.
+- [ ] `PYTRACKING_COOKIE_DOMAIN` set if the app is served from a host whose
+      registrable domain the naive last-two-labels guess gets wrong.
+- [ ] New adapters (Klaviyo, Pinterest, Snap, LinkedIn, Google Ads) verified
+      against a real account before being trusted in production (D39).

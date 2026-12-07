@@ -10,7 +10,7 @@ second run cannot pick up the same delivery (plan.md Phase 3).
 import re
 
 from .adapters import get_adapter
-from .adapters.base import RETRY, SUCCESS
+from .adapters.base import RETRY, SUCCESS, SUPPRESSED
 
 DEFAULT_BATCH = 50
 DEFAULT_MAX_ATTEMPTS = 8
@@ -76,6 +76,7 @@ class Forwarder:
             "delivered": 0,
             "retried": 0,
             "dead": 0,
+            "suppressed": 0,
             "errors": [],
         }
         for row in rows:
@@ -129,6 +130,13 @@ class Forwarder:
         if verdict == SUCCESS:
             self.store.mark_delivered(delivery_id, status_code)
             return "delivered"
+
+        if verdict == SUPPRESSED:
+            # The adapter chose not to send (consent withheld). Close the
+            # delivery without an error: nothing failed, and retrying would
+            # keep re-evaluating the same refusal forever.
+            self.store.mark_suppressed(delivery_id, "withheld by adapter")
+            return "suppressed"
 
         error = redact((body or "")[:500])
 

@@ -40,7 +40,7 @@ class _Conn:
     """
 
     def __init__(self):
-        self.key_row = None              # (tenant_id, active) for SELECT ... tenant_keys
+        self.key_row = None              # (tenant_id, active, kind, secret)
         self.origins = []                # origin strings for SELECT ... tenant_origins
         self.events = []                 # [(query, args)] for tracking inserts
         self.open = True
@@ -77,7 +77,15 @@ class _Cursor:
         if "SELECT 1 FROM tenant_origins" in self._last:
             origin = self._args[0] if self._args else None
             return (1,) if origin in self.conn.origins else None
-        return self.conn.key_row
+        if self.conn.key_row is None:
+            return None
+        # Normalise the shorthand used by most tests: (tenant_id, active)
+        # expands to a browser key with no secret, which is the real shape of
+        # nearly every row. Tests that care about server keys pass all four.
+        row = self.conn.key_row
+        if len(row) == 2:
+            return (row[0], row[1], "browser", None)
+        return row
 
     def fetchall(self):
         # Real PyMySQL returns a sequence of row tuples; mirror that.
@@ -276,7 +284,12 @@ class _UniqueCursor:
         if "SELECT 1 FROM tenant_origins" in getattr(self, "_last", ""):
             origin = self._args[0] if self._args else None
             return (1,) if origin in self.db.origins else None
-        return self.db.key_row
+        row = self.db.key_row
+        if row is None:
+            return None
+        if len(row) == 2:
+            return (row[0], row[1], "browser", None)
+        return row
 
     def fetchall(self):
         # Real PyMySQL returns a sequence of row tuples; mirror that.
@@ -330,7 +343,15 @@ class DuplicateEventIdTests(unittest.TestCase):
 # Raw IP never appears in stored row
 # ---------------------------------------------------------------------------
 
-class RawIpProtectionTests(unittest.TestCase):
+class ClientIpStorageTests(unittest.TestCase):
+    """The plaintext IP is stored on purpose (D10 superseded by D37).
+
+    This used to assert the address never appeared in the row. The owner
+    changed that deliberately: Meta and GA4 both use the client IP as a match
+    key, and withholding it measurably reduced reported conversions. What
+    still holds is that the hash is computed and stored alongside, so existing
+    data and any hash-based joins keep working.
+    """
 
     def setUp(self):
         self.client = passenger_wsgi.application.test_client()
@@ -338,10 +359,9 @@ class RawIpProtectionTests(unittest.TestCase):
         self.env_patch.start()
         self.addCleanup(self.env_patch.stop)
 
-    def test_hashed_not_stored_raw(self):
+    def test_ip_is_stored_and_hashed(self):
         remote_ip = "203.0.113.42"
 
-        # One connection handles key lookup, origin check, and the INSERT.
         conn = _Conn()
         conn.key_row = (1, 1)
         conn.origins = ["https://shop.example.com"]
@@ -358,16 +378,21 @@ class RawIpProtectionTests(unittest.TestCase):
         )
         self.assertEqual(resp.status_code, 204)
 
-        # Exactly one INSERT was recorded.
         self.assertEqual(len(conn.events), 1)
         query, args = conn.events[0]
-        stored_hash = args[5]  # client_ip_hash is the 6th positional arg
+        stored_hash = args[5]  # client_ip_hash
+        stored_ip = args[8]    # client_ip
 
         self.assertEqual(len(stored_hash), 64)
         self.assertRegex(stored_hash, r'^[0-9a-f]{64}$')
-        # Raw IP must NOT appear anywhere in the stored args.
-        for arg in args:
-            self.assertNotIn(remote_ip, str(arg))
+        # The deliberate change: the address itself is kept for match quality.
+        self.assertEqual(stored_ip, remote_ip)
+
+    def test_hash_is_not_the_address(self):
+        """The hash must stay a real digest, not a trivially reversible echo."""
+        digest = passenger_wsgi.hash_client_ip("203.0.113.42")
+        self.assertNotEqual(digest, "203.0.113.42")
+        self.assertEqual(len(digest), 64)
 
     def test_different_ips_produce_different_hashes(self):
         h1 = passenger_wsgi.hash_client_ip("10.0.0.1")
@@ -409,13 +434,69 @@ class RawIpProtectionTests(unittest.TestCase):
         # be present; everything else (Content-Type, Set-Cookie, X-*) must not.
         self.assertEqual(headers.pop("Content-Length", None), "0")
         # CORS headers are permitted on a granted origin; Vary supports them.
+        # A granted origin also receives the first-party identity cookie (D38),
+        # which is why that is tolerated here and asserted below.
         if cors:
             headers.pop("Access-Control-Allow-Origin", None)
             headers.pop("Access-Control-Allow-Methods", None)
             headers.pop("Access-Control-Allow-Headers", None)
             headers.pop("Access-Control-Max-Age", None)
+            headers.pop("Access-Control-Allow-Credentials", None)
             headers.pop("Vary", None)
+            headers.pop("Set-Cookie", None)
         self.assertEqual(headers, {})
+
+    def test_granted_origin_sets_identity_cookie(self):
+        """The receiver hands out a first-party id the SDK can read back."""
+        conn = _Conn()
+        conn.key_row = (1, 1)
+        conn.origins = ["https://shop.example.com"]
+        p = patch.object(passenger_wsgi.pymysql, "connect", return_value=conn)
+        p.start()
+        self.addCleanup(p.stop)
+        payload, hdrs = _valid_body()
+        merged = {**hdrs, "Origin": "https://shop.example.com"}
+        resp = self.client.post("/api/v2/ev", data=payload, headers=merged)
+
+        joined = " ".join(resp.headers.getlist("Set-Cookie"))
+        self.assertIn("_pt_id=", joined)
+        self.assertIn("Secure", joined)
+        self.assertIn("SameSite=Lax", joined)
+        # HttpOnly must stay off: the SDK reads this cookie on the page.
+        self.assertNotIn("HttpOnly", joined)
+
+    def test_cookie_domain_comes_from_the_request_host(self):
+        """Scoped to the registrable domain so a sibling subdomain shares it."""
+        self.assertEqual(
+            passenger_wsgi._registrable_domain("my.herbsworld.net"),
+            ".herbsworld.net")
+        self.assertEqual(
+            passenger_wsgi._registrable_domain("track.herbsworld.net"),
+            ".herbsworld.net")
+        # A bare registrable domain has no parent to scope to.
+        self.assertIsNone(passenger_wsgi._registrable_domain("herbsworld.net"))
+        # An IP cannot carry a domain cookie.
+        self.assertIsNone(passenger_wsgi._registrable_domain("127.0.0.1"))
+        # The override wins, for the multi-part suffixes the guess gets wrong.
+        with patch.dict(os.environ,
+                        {"PYTRACKING_COOKIE_DOMAIN": ".herbsworld.net"}):
+            self.assertEqual(
+                passenger_wsgi._registrable_domain("localhost"),
+                ".herbsworld.net")
+
+    def test_rejected_origin_sets_no_cookie(self):
+        """A refused request must not be handed any state at all."""
+        conn = _Conn()
+        conn.key_row = (1, 1)
+        conn.origins = ["https://shop.example.com"]
+        p = patch.object(passenger_wsgi.pymysql, "connect", return_value=conn)
+        p.start()
+        self.addCleanup(p.stop)
+        payload, hdrs = _valid_body()
+        merged = {**hdrs, "Origin": "https://evil.example.net"}
+        resp = self.client.post("/api/v2/ev", data=payload, headers=merged)
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(resp.headers.getlist("Set-Cookie"), [])
 
     def test_204_carries_content_length(self):
         resp = self.client.post("/api/v2/ev", json={})

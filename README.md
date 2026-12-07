@@ -210,9 +210,63 @@ INSERT INTO destinations (tenant_id, type, name, config_json, active) VALUES
      'measurement_id', 'G-XXXXXXX', 'api_secret', '...'), 1);
 ```
 
-Built-in adapter types are `meta`, `ga4` and `tiktok`. Private adapters can be
-installed under the `tracker.adapters` entry point; the core never imports
-them.
+## Adapters
+
+| Type | Endpoint | Notes |
+| --- | --- | --- |
+| `meta` | Conversions API | retries rate-limit codes; `fbc` built from `fbclid` |
+| `ga4` | Measurement Protocol | IP sent as `ip_override` |
+| `tiktok` | Events API 1.3 | reads its code from the body |
+| `klaviyo` | Events API | needs a hashed email on the event |
+| `pinterest` | Conversions API v5 | |
+| `snap` | Marketing API v2 | |
+| `linkedin` | Marketing API | needs an email or an IP |
+| `google_ads` | `uploadClickConversions` | withheld with no `gclid` |
+
+Private adapters can be installed under the `tracker.adapters` entry point; the
+core never imports them.
+
+**The last five are written to their providers' published documentation and have
+not been run against a live account.** Their tests assert request shape, not
+provider acceptance. Verify with a real credential before trusting one, and read
+`last_error` on a failed delivery rather than assuming the adapter is correct.
+
+## Consent
+
+Two separate mechanisms, because Google split the concept:
+
+**The blunt switch.** A stored `consent_state` of **0** stops the forwarder
+entirely: the delivery is closed as `suppressed`. `NULL` still forwards.
+
+**Consent Mode v2.** A `consent` map with any of `ad_storage`, `ad_user_data`,
+`ad_personalization`, `analytics_storage` set to `granted` or `denied`. A
+`denied` signal withholds the event from the destinations that depend on it —
+`ad_user_data` for the ad platforms, `analytics_storage` for GA4. A signal that
+was never sent does not withhold anything.
+
+A withheld event is not an error: it gets its own `suppressed` status, so it is
+never retried and does not appear in the dead-letter queue.
+
+## Server-to-server
+
+A browser key is checked against the origin allowlist. A **server key** has no
+origin, so it signs instead:
+
+```sh
+TS=$(date +%s)
+BODY='{"event_id":"ord-1042","name":"purchase","custom_data":{"value":49.99,"currency":"USD"}}'
+SIG=$(printf '%s' "$TS.$BODY" | openssl dgst -sha256 -hmac "$SECRET" -hex | awk '{print $2}')
+
+curl -X POST https://my.herbsworld.net/api/v2/ev \
+  -H "Content-Type: application/json" \
+  -H "X-PT-Timestamp: $TS" \
+  -H "X-PT-Signature: $SIG" \
+  --data "$BODY"
+```
+
+The timestamp is part of the signed text and must be within five minutes, so a
+captured request cannot be replayed. Generate a server key in admin → Settings;
+the secret is shown once.
 
 ## Retention
 
@@ -231,13 +285,12 @@ python purge.py              # one batch
   forwarder still needs can disappear.
 - One bounded batch per run; it says whether more remains.
 
-## Consent
+## The blunt consent switch
 
-A stored `consent_state` of **0** blocks forwarding: the event is dead-lettered
-with `consent withheld` rather than sent. `NULL` means the site supplied no
-signal and is still forwarded — treating silence as refusal would drop every
-event from a site that never sends consent. Set it from the SDK with
-`consent: false`.
+Separate from Consent Mode above: a stored `consent_state` of **0** stops the
+forwarder regardless of destination. `NULL` means the site supplied no signal
+and still forwards. Set it from the SDK with `consent: false` when a visitor
+refuses everything.
 
 ## Deployment
 

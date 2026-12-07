@@ -5,6 +5,56 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Phase 6: match quality and server-side ingest
+
+### Added
+
+- **Server-to-server keys** (D36). A key now has a `kind`. A **server** key
+  authenticates with `HMAC-SHA256(secret, timestamp + "." + body)` instead of an
+  origin header, so PHP, a GTM server container or a webhook can post. The
+  timestamp is inside the signed text and must be within five minutes, so a
+  captured request cannot be replayed; comparison uses `compare_digest`. A
+  server key with no secret is refused rather than skipping the check.
+  Generated in admin → Settings alongside the browser key.
+- **Consent Mode v2** (D37): `ad_storage`, `ad_user_data`, `ad_personalization`
+  and `analytics_storage` are stored per event and gate per destination -
+  `ad_user_data` for the ad platforms, `analytics_storage` for GA4. A missing
+  signal still forwards.
+- **A `suppressed` delivery status.** A withheld event is neither delivered nor
+  an error, so it is closed without retries and kept out of the dead-letter
+  queue. Shown as a tab on the Deliveries screen.
+- **Client IP for match quality** (D37, superseding D10): stored in clear in
+  `events.client_ip` and forwarded as `client_ip_address` (Meta) and
+  `ip_override` (GA4). The hash is still computed and stored.
+- **`fbc` synthesised from `fbclid`** when no `_fbc` cookie was supplied, so a
+  click still attributes after the cookie expires. An existing cookie always
+  wins: it carries the original click time.
+- **First-party identity cookie** (D38): the receiver sets `_pt_id` scoped to
+  `Domain=.herbsworld.net` with `Secure`/`SameSite=Lax`, and the SDK reuses it
+  as GA4's `client_id`. Same-site subdomains make it first-party, so
+  third-party blocking does not apply. `Access-Control-Allow-Credentials: true`
+  accompanies it, always echoing the exact proven origin and never `*`.
+- **Five adapters** (D39): Klaviyo, Pinterest, Snapchat, LinkedIn and Google
+  Ads, alongside Meta, GA4 and TikTok. Written to their published specs and
+  **not verified against live accounts**.
+- Migration `005_match_quality.sql`: `events.client_ip`,
+  `events.consent_signals`, `tenant_keys.kind`/`server_secret`, an index on
+  `events.received_at`, the `suppressed` status, and the extended
+  destination-type enum. All additive and re-runnable.
+- Tests: 215 total, 32 new - signature validation (wrong secret, tampered body,
+  stale and future timestamps, missing parts), consent gating per adapter, the
+  suppressed path, `fbc` synthesis, cookie scope derivation, and each new
+  adapter's required identifiers. The signature tests were mutation-checked:
+  accepting any signature, and skipping the timestamp window, each fail.
+
+### Fixed
+
+- **`tenant_id` was read from the wrong column.** `_find_tenant_by_write_key`
+  selected `tenant_keys.id` and used it as the tenant id. Those coincide only
+  when a key's row id happens to equal its tenant's id - true in the current
+  single-tenant database, which is why it appeared to work, and silently wrong
+  the moment a second tenant's key exists. It now selects `tenant_id`.
+
 ## [Unreleased]
 
 ### Added

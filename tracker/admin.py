@@ -551,11 +551,22 @@ DESTINATION_FIELDS = {
     ],
     "ga4": [("measurement_id", "Measurement id", None)],
     "tiktok": [("pixel_code", "Pixel code", None)],
+    "klaviyo": [("company_id", "Klaviyo company id", None)],
+    "pinterest": [("ad_account_id", "Pinterest ad account id", None)],
+    "snap": [("pixel_id", "Snapchat pixel id", None)],
+    "linkedin": [("conversion_urn", "Conversion URN",
+                  "urn:lla:llaPartnerConversion:...")],
+    "google_ads": [
+        ("customer_id", "Google Ads customer id", None),
+        ("conversion_action", "Conversion action",
+         "customers/<id>/conversionActions/<id>"),
+    ],
 }
 
 #: Config keys that identify a destination. A saved config with none of these
 #: means the stored value could not be read, not that the user meant to clear it.
-_IDENTIFIER_KEYS = ("pixel_id", "measurement_id", "pixel_code")
+_IDENTIFIER_KEYS = ("pixel_id", "measurement_id", "pixel_code", "company_id",
+                    "ad_account_id", "conversion_urn", "customer_id")
 
 
 def _destination_fields(form, existing=None):
@@ -565,6 +576,12 @@ def _destination_fields(form, existing=None):
                  ("test_event_code", "test_event_code")],
         "ga4": [("measurement_id", "measurement_id")],
         "tiktok": [("pixel_code", "pixel_code")],
+        "klaviyo": [("company_id", "company_id")],
+        "pinterest": [("ad_account_id", "ad_account_id")],
+        "snap": [("pixel_id", "pixel_id")],
+        "linkedin": [("conversion_urn", "conversion_urn")],
+        "google_ads": [("customer_id", "customer_id"),
+                       ("conversion_action", "conversion_action")],
     }
     dest_type = form.get("type") or (existing or {}).get("type") or "meta"
     config = dict((existing or {}).get("config") or {})
@@ -579,7 +596,12 @@ def _destination_fields(form, existing=None):
             # one: an old code means events keep going to Test Events and never
             # reach live data, which is confusing to debug.
             config.pop(key, None)
-    for key in ("access_token", "api_secret"):
+    for key in ("access_token", "api_secret", "private_key"):
+        value = (form.get(key) or "").strip()
+        if value:
+            config[key] = value
+    for key in ("client_id", "client_secret", "refresh_token",
+                "developer_token"):
         value = (form.get(key) or "").strip()
         if value:
             config[key] = value
@@ -838,7 +860,7 @@ def deliveries():
     stores = get_stores()
     tenant_id = _tenant_arg(current_user())
     status = request.args.get("status") or None
-    if status not in (None, "pending", "delivered", "dead"):
+    if status not in (None, "pending", "delivered", "dead", "suppressed"):
         status = None
     rows = stores.tenants.list_deliveries(tenant_id, status=status, limit=100)
     return render_template("admin/deliveries.html", deliveries=rows,
@@ -887,10 +909,13 @@ def settings():
     keys = stores.tenants.list_keys(tenant_id)
     for key in keys:
         key["masked"] = masking.mask_key(key["write_key"])
-    return render_template("admin/settings.html", keys=keys,
-                           origins=stores.tenants.list_origins(tenant_id),
-                           new_key=session.pop("new_key", None),
-                           tenant=_tenant_record(tenant_id))
+    return render_template(
+        "admin/settings.html", keys=keys,
+        origins=stores.tenants.list_origins(tenant_id),
+        new_key=session.pop("new_key", None),
+        new_key_kind=session.pop("new_key_kind", None),
+        new_key_secret=session.pop("new_key_secret", None),
+        tenant=_tenant_record(tenant_id))
 
 
 @bp.route("/settings/keys", methods=["POST"])
@@ -906,10 +931,19 @@ def key_new():
     if tenant_id is None:
         flash("Pick a tenant first.", "warning")
         return redirect(url_for("admin.overview"))
-    write_key = "wk_" + secrets.token_hex(16)
-    get_stores().tenants.add_key(tenant_id, write_key)
-    session["new_key"] = write_key  # shown once on the next page
-    audit("key.create", "tenant_key", None, "new write key")
+    # A server key authenticates by HMAC instead of an Origin header, so it
+    # needs a second secret that the caller signs with (D36).
+    kind = "server" if request.form.get("kind") == "server" else "browser"
+    write_key = ("wk_" if kind == "browser" else "sk_") + secrets.token_hex(16)
+    server_secret = secrets.token_hex(32) if kind == "server" else None
+    get_stores().tenants.add_key(tenant_id, write_key, kind=kind,
+                                 server_secret=server_secret)
+    # Shown once on the next page, then dropped from the session.
+    session["new_key"] = write_key
+    session["new_key_kind"] = kind
+    session["new_key_secret"] = server_secret
+    audit("key.create", "tenant_key", None,
+          "{0} key".format(kind))
     return redirect(url_for("admin.settings", tenant=tenant_id))
 
 

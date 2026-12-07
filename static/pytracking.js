@@ -26,6 +26,7 @@
     writeKey: "",
     debug: false,
     consent: null,
+    consentSignals: null,
     autoPageView: true
   };
   var queue = [];
@@ -109,6 +110,11 @@
       client_user_agent: clip(
         window.navigator && window.navigator.userAgent, 255)
     };
+    // The first-party identity cookie the receiver sets on .yourdomain (D38).
+    // Readable because it is HttpOnly=false on purpose: the SDK reuses the same
+    // id on this page, so browser and server agree on one visitor.
+    var identity = cookie("_pt_id");
+    if (identity) userData.client_id = identity;
     var custom = {};
     for (var key in props) {
       if (!Object.prototype.hasOwnProperty.call(props, key)) continue;
@@ -171,6 +177,9 @@
         method: "POST",
         body: item.body,
         keepalive: true,
+        // Send and accept cookies: this is what lets the receiver's
+        // first-party identity cookie be stored and read back (D38).
+        credentials: "include",
         headers: { "Content-Type": "text/plain;charset=UTF-8" }
       }).then(
         function () {
@@ -216,6 +225,10 @@
     if (config.consent !== null && config.consent !== undefined) {
       payload.consent_state = config.consent;
     }
+    // Consent Mode v2 signals, passed through as the site has them (D37).
+    if (config.consentSignals) {
+      payload.consent = config.consentSignals;
+    }
     payload.wk = config.writeKey;
 
     var jobs = [];
@@ -252,6 +265,9 @@
       config.autoPageView = options.autoPageView !== false;
       config.consent =
         options.consent === undefined ? null : options.consent;
+      // Consent Mode v2 map, e.g. {ad_user_data: "denied", analytics_storage:
+      // "granted"}. Kept separate from `consent`, which is the blunt switch.
+      config.consentSignals = options.consentSignals || null;
       config._ready = !!(config.url && config.writeKey);
       log("initialized", config.url, "autoPageView=" + config.autoPageView);
       if (config._ready && config.autoPageView) {

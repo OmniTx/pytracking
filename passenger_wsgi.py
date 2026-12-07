@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""pytracking - Phase 1 receiver with tenant resolution, origin validation,
-deduplication, and client-IP hashing.
+"""pytracking receiver: tenant resolution, origin or signature validation,
+deduplication, consent handling, and client-IP capture.
 
 All secrets are read from environment variables; none are stored in code.
 """
@@ -10,6 +10,7 @@ import hmac
 import json
 import os
 import platform
+import secrets
 import sys
 import time
 
@@ -40,7 +41,7 @@ except Exception as _admin_error:  # pragma: no cover - guarded at startup
     # Leave a marker the landing page can surface instead of crashing.
     application.config["ADMIN_IMPORT_ERROR"] = repr(_admin_error)
 
-BUILD_MARKER = "pytracking-phase5"
+BUILD_MARKER = "pytracking-phase6"
 
 # Validation limits
 MAX_BODY_BYTES = 16384  # 16 KB
@@ -50,6 +51,34 @@ MAX_USER_AGENT_LEN = 255
 
 # CORS: how long a browser may cache a successful preflight, in seconds.
 CORS_MAX_AGE = 600
+
+# Server-to-server callers sign ``timestamp + "." + body``; allow this much
+# clock skew in either direction before rejecting the request.
+SERVER_SIGNATURE_WINDOW = 300
+
+# The first-party cookie the receiver sets. Scoped to the registrable domain so
+# a sibling subdomain (the shop) can read it, which is the whole point: it is
+# a first-party cookie, not a third-party one, so browser blocking does not
+# apply. See D38.
+IDENTITY_COOKIE = "_pt_id"
+IDENTITY_COOKIE_MAX_AGE = 63072000  # 2 years, in seconds
+
+
+def _log_note(message):
+    """Append a one-line note to pytracking-debug.log beside this file.
+
+    Only called when PYTRACKING_DEBUG=1. Reject reasons never reach the client
+    (every failure is a silent 204), so without this there is no way to tell a
+    bad signature from a clock-skew problem.
+    """
+    try:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "pytracking-debug.log")
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write("--- {0} ---\n{1}\n".format(
+                time.strftime("%Y-%m-%d %H:%M:%S"), message))
+    except Exception:
+        pass
 
 
 def _log_traceback():
@@ -114,7 +143,8 @@ def hash_client_ip(remote_addr):
 
 
 def _insert_event(connection, tenant_id, event_id, name, payload_json,
-                  consent_state, client_ip_hash, user_agent, source_origin):
+                  consent_state, client_ip_hash, user_agent, source_origin,
+                  client_ip=None, consent_signals=None):
     """Insert a single event row.
 
     Raises pymysql.err.IntegrityError on a duplicate (tenant_id, event_id).
@@ -124,8 +154,9 @@ def _insert_event(connection, tenant_id, event_id, name, payload_json,
         cursor.execute(
             "INSERT INTO events "
             "(tenant_id, event_id, name, received_at, payload_json, "
-            "consent_state, client_ip_hash, user_agent, source_origin) "
-            "VALUES (%s, %s, %s, NOW(), %s, %s, %s, %s, %s)",
+            " consent_state, client_ip_hash, user_agent, source_origin, "
+            " client_ip, consent_signals) "
+            "VALUES (%s, %s, %s, NOW(), %s, %s, %s, %s, %s, %s, %s)",
             (
                 tenant_id,
                 event_id,
@@ -135,8 +166,34 @@ def _insert_event(connection, tenant_id, event_id, name, payload_json,
                 client_ip_hash,
                 user_agent,
                 source_origin,
+                client_ip,
+                consent_signals,
             ),
         )
+
+
+#: Consent Mode v2 signal names, and the only values each may take (D37).
+CONSENT_SIGNALS = ("ad_storage", "ad_user_data", "ad_personalization",
+                   "analytics_storage")
+
+
+def _parse_consent_signals(body):
+    """Return validated consent signals as JSON text, or None.
+
+    Anything unrecognised is dropped rather than stored: a typo must not look
+    like a signal and silently withhold data.
+    """
+    raw = body.get("consent")
+    if not isinstance(raw, dict):
+        return None
+    signals = {}
+    for name in CONSENT_SIGNALS:
+        value = raw.get(name)
+        if value in ("granted", "denied"):
+            signals[name] = value
+    if not signals:
+        return None
+    return json.dumps(signals, separators=(",", ":"))
 
 
 class UnknownWriteKey(Exception):
@@ -144,16 +201,52 @@ class UnknownWriteKey(Exception):
 
 
 def _find_tenant_by_write_key(conn, write_key):
-    """Resolve *write_key* to ``(tenant_id, active)``; raise UnknownWriteKey."""
+    """Resolve *write_key* to ``(tenant_id, active, kind, server_secret)``.
+
+    Raises :class:`UnknownWriteKey` when the key matches nothing. Older rows
+    predate the ``kind`` column, so a missing value reads as ``'browser'``:
+    the strict behaviour either way.
+    """
     with conn.cursor() as cursor:
         cursor.execute(
-            "SELECT id, active FROM tenant_keys WHERE write_key = %s LIMIT 1",
+            "SELECT tenant_id, active, kind, server_secret "
+            "FROM tenant_keys WHERE write_key = %s LIMIT 1",
             (write_key,),
         )
         row = cursor.fetchone()
     if row is None:
         raise UnknownWriteKey(write_key)
-    return row[0], bool(row[1])
+    kind = row[2] or "browser"
+    return row[0], bool(row[1]), kind, row[3]
+
+
+def _server_key_valid(secret, body, signature, timestamp):
+    """Verify an HMAC-SHA256 signature from a server-to-server caller.
+
+    A server key cannot present an ``Origin`` header, so it proves itself with
+    ``sha256_hmac(secret, timestamp + "." + raw_body)`` instead. The timestamp
+    is part of the signed text so a captured request cannot be replayed later;
+    a five-minute window is allowed for clock skew.
+
+    Returns ``(ok, reason)``. *reason* is for debug logging only and is never
+    returned to the caller, who always gets a silent 204.
+    """
+    if not secret:
+        return False, "server key has no secret"
+    if not signature or not timestamp:
+        return False, "missing X-PT-Signature or X-PT-Timestamp"
+    try:
+        sent_at = int(timestamp)
+    except (TypeError, ValueError):
+        return False, "unparseable timestamp"
+    if abs(int(time.time()) - sent_at) > SERVER_SIGNATURE_WINDOW:
+        return False, "timestamp outside the allowed window"
+
+    signed = "{0}.{1}".format(timestamp, body).encode("utf-8")
+    expected = hmac.new(secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, signature.strip().lower()):
+        return False, "signature mismatch"
+    return True, "ok"
 
 
 def _get_allowed_origins(conn, tenant_id):
@@ -195,6 +288,11 @@ def _apply_cors(response, origin):
         response.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
         response.headers["Access-Control-Allow-Headers"] = "Content-Type"
         response.headers["Access-Control-Max-Age"] = str(CORS_MAX_AGE)
+        # Required so the browser sends and stores the first-party identity
+        # cookie (D38) on a cross-subdomain request. Safe to grant: the origin
+        # is already proven to belong to this tenant, and the value echoed is
+        # that exact origin, never "*".
+        response.headers["Access-Control-Allow-Credentials"] = "true"
     response.headers["Vary"] = "Origin"
     return response
 
@@ -308,29 +406,50 @@ def receive_event():
             charset="utf8mb4",
         )
 
-        tenant_id, active = _find_tenant_by_write_key(connection, wk)
+        tenant_id, active, key_kind, server_secret = _find_tenant_by_write_key(
+            connection, wk)
         if not active:
             # Key exists but is inactive → silent reject.
             return _no_content()
 
-        # --- 5. Origin check ---------------------------------------------------
-        # Fail closed: the request Origin must be in the tenant's allow-list.
-        # No configured origins means nothing can match → silent reject.
-        allowed = _get_allowed_origins(connection, tenant_id)
+        # --- 5. Prove the caller -----------------------------------------------
+        # A browser key proves itself with an Origin the tenant allowlisted; a
+        # server key has no Origin, so it signs the body instead (D36). Both
+        # fail to a silent 204, so a caller cannot tell which check rejected it.
         origin_header = request.headers.get("Origin")
-        if not allowed or origin_header not in allowed:
-            return _no_content()
+        raw_body = request.get_data(as_text=True)
 
-        # The origin is legitimate for this tenant, so a cross-origin fetch
-        # caller may read the response. Only granted from here on.
-        cors_origin = origin_header
+        if key_kind == "server":
+            signed_ok, reason = _server_key_valid(
+                server_secret,
+                raw_body,
+                request.headers.get("X-PT-Signature"),
+                request.headers.get("X-PT-Timestamp"),
+            )
+            if not signed_ok:
+                if os.environ.get("PYTRACKING_DEBUG") == "1":
+                    _log_note("server key rejected: " + reason)
+                return _no_content()
+            # A server call has no browser origin; record where it came from
+            # without pretending it is an allowlisted one.
+            source_origin = "server"
+            cors_origin = None
+        else:
+            # Fail closed: the Origin must be in the tenant's allow-list. No
+            # configured origins means nothing can match → silent reject.
+            allowed = _get_allowed_origins(connection, tenant_id)
+            if not allowed or origin_header not in allowed:
+                return _no_content()
+            # The origin is legitimate for this tenant, so a cross-origin fetch
+            # caller may read the response. Only granted from here on.
+            cors_origin = origin_header
+            source_origin = (origin_header or "").strip()
 
         # --- 6. Build & insert -------------------------------------------------
         client_ip = request.remote_addr or "0.0.0.0"
         client_ip_hash = hash_client_ip(client_ip)
 
         user_agent = (request.headers.get("User-Agent") or "")[:MAX_USER_AGENT_LEN]
-        source_origin = (origin_header or "").strip()
 
         # Persist the payload with the write key removed: the key is a secret
         # and must not be stored in every event row.
@@ -342,6 +461,7 @@ def receive_event():
             consent_state = 1 if consent_state else 0
         elif consent_state not in (None, 0, 1):
             consent_state = None
+        consent_signals = _parse_consent_signals(body)
 
         _insert_event(
             connection,
@@ -353,6 +473,8 @@ def receive_event():
             client_ip_hash,
             user_agent,
             source_origin,
+            client_ip=client_ip,
+            consent_signals=consent_signals,
         )
         connection.commit()
 
@@ -377,7 +499,58 @@ def receive_event():
     response = _no_content()
     if cors_origin:
         _apply_cors(response, cors_origin)
+        # Set the first-party identity cookie only for a browser caller whose
+        # origin was proven. A server key must not set cookies: it is not
+        # talking on behalf of a browser, and the response is not read by one.
+        _set_identity_cookie(response, body)
     return response
+
+
+def _set_identity_cookie(response, body):
+    """Set the cross-subdomain identity cookie (D38), if one is not supplied.
+
+    Scoped to the registrable domain so a sibling subdomain (the shop) reads
+    the same value, which is what makes it first-party rather than blocked
+    third-party state. ``SameSite=Lax`` because the SDK posts from the shop's
+    own pages; ``Secure`` because the receiver is HTTPS-only in practice.
+    """
+    existing = request.cookies.get(IDENTITY_COOKIE)
+    if existing and existing.isalnum() and len(existing) <= 64:
+        return
+    value = body.get("client_id")
+    if not isinstance(value, str) or not value.isalnum() or len(value) > 64:
+        value = secrets.token_hex(16)
+    parent = _registrable_domain(request.host)
+    response.set_cookie(
+        IDENTITY_COOKIE,
+        value,
+        max_age=IDENTITY_COOKIE_MAX_AGE,
+        domain=parent,
+        path="/",
+        secure=True,
+        httponly=False,  # the SDK reads it to reuse the same id
+        samesite="Lax",
+    )
+
+
+def _registrable_domain(host):
+    """Return ``.example.com`` for ``www.example.com``, or None for a bare host.
+
+    Deliberately naive: it takes the last two labels. That is correct for
+    ``herbsworld.net`` and wrong for multi-part suffixes like ``co.uk``, where
+    a wrong guess would set a cookie on ``.co.uk`` - browsers reject that, so
+    the failure is safe rather than silent. Set ``PYTRACKING_COOKIE_DOMAIN``
+    when the guess is wrong.
+    """
+    override = os.environ.get("PYTRACKING_COOKIE_DOMAIN")
+    if override:
+        return override
+    if not host or host.replace(".", "").isdigit():
+        return None  # bare IP: a domain cookie is meaningless
+    labels = host.split(".")
+    if len(labels) < 3:
+        return None  # already a bare registrable domain
+    return "." + ".".join(labels[-2:])
 
 
 @application.get("/healthz")

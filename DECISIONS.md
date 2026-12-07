@@ -740,3 +740,107 @@ already executing, against the repository's requirements file, and prints each
 dependency's import status before and after so a no-op cannot pass for
 success.
 
+### D36: A server key signs its request, because a server has no Origin
+
+Reaching parity with a hosted GTM container needed one thing the origin check
+made impossible: **a server cannot post**. It has no `Origin` header, so every
+server-to-server call got a silent 204 and wrote nothing.
+
+A key now has a `kind`:
+
+- **browser** (default, unchanged) proves itself with an `Origin` the tenant
+  allowlisted. The key alone is not enough, which is what stops a copied key
+  being used from anywhere.
+- **server** proves itself with `HMAC-SHA256(server_secret, timestamp + "." +
+  raw_body)`, sent as `X-PT-Timestamp` and `X-PT-Signature`.
+
+The timestamp is inside the signed text and must be within five minutes, so a
+captured request cannot be replayed. The comparison is `hmac.compare_digest`,
+not `==`, so a wrong signature leaks no timing information. A server key with
+no secret configured is refused outright rather than degrading to "no check".
+
+Both failure modes return the same silent 204, so a caller cannot learn which
+check rejected it. With `PYTRACKING_DEBUG=1` the reason is written to
+`pytracking-debug.log`, because a silent 204 with no log is impossible to debug.
+
+**This deliberately weakens the origin guarantee for server keys only.** A
+server key is a bearer credential: whoever holds it and the secret can post.
+Treat `sk_` keys like a database password, and prefer one per integration so a
+leaked key is scoped and revocable.
+
+### D37: The client IP is stored in clear, superseding D10
+
+Owner decision, made with the cost stated: D10 said the address was never
+stored, only an HMAC digest. Meta and GA4 both use the client IP as a match
+key, and withholding it reduces reported conversions - which is the number the
+whole system exists to improve.
+
+So `events.client_ip` now holds the address, and it is forwarded as
+`client_ip_address` (Meta) and `ip_override` (GA4). The hash is still computed
+and stored, so existing joins keep working and a hash cannot be reversed by the
+column's arrival.
+
+Consequences, recorded rather than buried:
+
+- The database now holds personal data in clear. Retention (D33) is what limits
+  how long, at 90 days by default.
+- `SECURITY.md` and the hardening checklist say so plainly.
+- A tenant that promises otherwise should not receive this. Forwarding is
+  unconditional today; per-tenant opt-out would be the next step if needed.
+
+**Consent Mode v2** arrived with it. `events.consent_signals` holds Google's
+four signals. A signal of `denied` withholds the event *from that destination*:
+`ad_user_data` for Meta, Pinterest, Snap, LinkedIn, Klaviyo and Google Ads;
+`analytics_storage` for GA4. A missing signal still forwards, for the same
+reason as D34 - silence means the site never asked, and treating silence as
+refusal would stop every site that has not adopted Consent Mode.
+
+A withheld event is not an error. It gets its own terminal status,
+`suppressed`, so it is not retried forever and does not pollute the dead-letter
+queue with things that never failed.
+
+### D38: Cookie kitting works here because the site is a subdomain
+
+`my.herbsworld.net` and the shop share the registrable domain `herbsworld.net`,
+so a cookie set with `Domain=.herbsworld.net` is **first-party** on both. That
+is what makes this possible at all: browser third-party cookie blocking does
+not apply, because the browser does not consider it third-party.
+
+The receiver sets `_pt_id` on a granted origin only:
+
+- `Secure`, `SameSite=Lax`, `HttpOnly=false` (the SDK must read it),
+- two years,
+- scoped to the registrable domain, derived from the request host.
+
+Deriving it is deliberately naive - last two labels - which is right for
+`herbsworld.net` and wrong for multi-part suffixes like `co.uk`. A wrong guess
+sets a cookie on `.co.uk`, which browsers reject, so the failure is safe rather
+than silent. `PYTRACKING_COOKIE_DOMAIN` overrides the guess.
+
+The cookie is only set when the origin check passed. A rejected request gets no
+state at all, which a test asserts.
+
+`Access-Control-Allow-Credentials: true` accompanies it, only ever with the
+exact proven origin echoed back - never `*`, which would be invalid with
+credentials and would also mean any site could read the response.
+
+### D39: Additional adapters are written to spec, not verified live
+
+Six adapters were added: Klaviyo, Pinterest, Snapchat, LinkedIn, Google Ads,
+alongside the original Meta, GA4 and TikTok.
+
+**None of the six has been exercised against a live account.** They follow each
+provider's published documentation and the existing adapter shape, and their
+tests assert the request *shape* - keys, names, consent gating, identifier
+requirements. A green test means "well-formed", not "the provider accepted it".
+
+TikTok and Meta earned their error classification from real responses during
+Phase 3. These did not. When one is wired up, check `last_error` on a dead
+delivery rather than assuming the code is the problem - the same lesson as the
+`tenant_id = NULL` bug, where the query looked right and matched nothing.
+
+Two behaviours worth knowing:
+
+- **Google Ads withholds an event that has no `gclid`.** Without a click id it
+  cannot be attributed, so sending it would spend quota for nothing.
+- **LinkedIn withholds an event with no email and no IP**, for the same reason.
