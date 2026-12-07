@@ -361,12 +361,17 @@ form.stack .btn { margin-top: 1rem; align-self: flex-start; }
 .copy-btn:hover { background: #393939; }
 
 .key-reveal {
-  display: block;
-  margin-top: .4rem;
-  padding: .5rem;
-  background: #161616;
-  color: #fff;
+  display: inline-block;
+  padding: .45rem .65rem;
+  background: #fff;
+  color: #161616;
+  border: 1px solid #a7f0ba;
+  border-radius: var(--radius);
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 500;
   word-break: break-all;
+  user-select: all;
 }
 
 .actions { display: inline-flex; flex-wrap: wrap; gap: .35rem; align-items: center; }

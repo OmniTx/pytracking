@@ -1291,6 +1291,7 @@ def settings():
         new_key=session.pop("new_key", None),
         new_key_kind=session.pop("new_key_kind", None),
         new_key_secret=session.pop("new_key_secret", None),
+        revealed_existing=session.pop("revealed_existing", False),
         webhook_providers=webhooks.SUPPORTED_PROVIDERS,
         tenant=_tenant_record(tenant_id))
 
@@ -1338,6 +1339,28 @@ def key_toggle(key_id):
         stores.tenants.set_key_active(key_id, tenant_id, not rows[0]["active"])
         audit("key.toggle", "tenant_key", key_id,
               "active={0}".format(not rows[0]["active"]))
+    return redirect(url_for("admin.settings", tenant=tenant_id))
+
+
+@bp.route("/settings/keys/<int:key_id>/reveal", methods=["POST"])
+@login_required
+def key_reveal(key_id):
+    """Reveal a key's ``wk_``/``sk_`` identifier once for copying (never the signing secret)."""
+    if not require_csrf():
+        flash("Your session expired. Try again.", "error")
+        return redirect(url_for("admin.settings"))
+    stores = get_stores()
+    tenant_id = scoped_tenant(current_user(),
+                              request.form.get("tenant", type=int))
+    rows = [k for k in stores.tenants.list_keys(tenant_id) if k["id"] == key_id]
+    if not rows:
+        flash("Key not found.", "warning")
+        return redirect(url_for("admin.settings", tenant=tenant_id))
+    session["new_key"] = rows[0]["write_key"]
+    session["new_key_kind"] = rows[0].get("kind") or "browser"
+    session["new_key_secret"] = None
+    session["revealed_existing"] = True
+    audit("key.reveal", "tenant_key", key_id)
     return redirect(url_for("admin.settings", tenant=tenant_id))
 
 

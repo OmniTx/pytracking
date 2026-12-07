@@ -685,6 +685,15 @@ class StapeAdminScreensTests(unittest.TestCase):
             self.assertEqual(len(created["write_key"]), 35)
             self.assertEqual(len(created["server_secret"]), 64)
 
+            # Reveal existing browser key once for copying without exposing signing secret
+            rev_resp = client.post(
+                "/admin/settings/keys/7/reveal",
+                data={"csrf_token": "c5", "tenant": str(TENANT_A)},
+                follow_redirects=True,
+            )
+            self.assertEqual(rev_resp.status_code, 200)
+            self.assertIn("wk_old_key_1234", rev_resp.get_data(as_text=True))
+
             # Delete the old disabled key
             del_resp = client.post(
                 "/admin/settings/keys/7/delete",

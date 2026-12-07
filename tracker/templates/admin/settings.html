@@ -8,7 +8,11 @@
 
 {% if new_key %}
 <div class="notice notice-success">
-  <strong>New {{ new_key_kind }} key generated</strong> — copy it now, it is not shown again:
+  {% if revealed_existing %}
+    <strong>{{ new_key_kind | title }} key</strong> — copy it below (hidden again on refresh{% if new_key_kind == 'server' %}; signing secrets are only shown at creation{% endif %}):
+  {% else %}
+    <strong>New {{ new_key_kind }} key generated</strong> — copy it now, it is not shown again:
+  {% endif %}
   <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin-top:.35rem">
     <code class="key-reveal" id="new-key-value">{{ new_key }}</code>
     <button type="button" class="btn btn-ghost btn-sm" data-copy-target="new-key-value">Copy</button>
@@ -62,6 +66,11 @@
             <td data-label="Created" class="muted">{{ key.created_at | localtime }}</td>
             <td class="actions">
               <div style="display:inline-flex;gap:.35rem;flex-wrap:wrap">
+                <form method="post" action="{{ url_for('admin.key_reveal', key_id=key.id) }}" class="inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="tenant" value="{{ tenant.id }}">
+                  <button class="btn btn-ghost btn-sm" type="submit">Reveal</button>
+                </form>
                 <form method="post" action="{{ url_for('admin.key_toggle', key_id=key.id) }}" class="inline">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                   <input type="hidden" name="tenant" value="{{ tenant.id }}">
