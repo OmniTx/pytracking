@@ -562,6 +562,36 @@ server's MariaDB rejected. The runner now skips statements whose error is
 with portable SQL. Verified: a re-run skips the existing column and still
 applies the `MODIFY`, while a genuine syntax error still aborts the run.
 
+### D27: Two redirect defects found on the live host
+
+**A raw `//` in a query string is a 500 before Flask runs.** Signed out,
+`/admin/` bounced to `/admin/login?next=/admin/`, and LiteSpeed rejected the
+URL: `next=/admin/` gave 500, `next=/admin` gave 200, `next=%2Fadmin%2F` gave
+200. Flask itself handles the raw form fine (verified with its test client),
+so the failure is entirely in the web server in front. The bounce now
+percent-encodes the target, which fixes it without changing the flow. Worth
+remembering: an unencoded value in a query string can fail at the server
+before any application code is reached, so this class of bug is invisible to
+in-process tests.
+
+**`?next=` was an open redirect.** After a successful sign-in the code did
+`redirect(request.args.get("next"))` with no validation, so
+`/admin/login?next=https://evil.example` would have sent the user to an
+attacker's site with a freshly authenticated session in their browser. It now
+passes through `safe_next()`, which allows only local paths: anything
+absolute, protocol-relative (`//evil.example`), or carrying a scheme falls
+back to the overview. Both fixes are mutation-checked - reverting either one
+fails the suite.
+
+**Pip Install installed nothing, successfully.** cPanel's button reads
+`requirements.txt` from the Application root, which for this deployment is the
+document root, not the checkout. It reported success while installing nothing
+from the repository, and `/admin` then failed with `ModuleNotFoundError:
+No module named 'argon2'`. `install_deps.py` runs pip with the interpreter
+already executing, against the repository's requirements file, and prints each
+dependency's import status before and after so a no-op cannot pass for
+success.
+
 
 
 

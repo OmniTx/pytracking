@@ -127,12 +127,43 @@ def require_csrf():
     return auth.csrf_ok(session.get(SK_CSRF), request.form.get("csrf_token"))
 
 
+def _login_redirect():
+    """Redirect to the sign-in page, carrying a safe ``next`` target.
+
+    The continued path is quoted. A raw ``//`` in the query string is rejected
+    by the web server in front of this app (LiteSpeed answers 500 before Flask
+    is reached), and ``/admin/`` always contains one, so navigating to
+    ``/admin/`` while signed out produced a 500 instead of a login form.
+    """
+    from urllib.parse import quote
+
+    target = request.full_path if request.query_string else request.path
+    return redirect("{0}?next={1}".format(
+        url_for("admin.login"), quote(target.rstrip("?"), safe="")))
+
+
+def safe_next(candidate):
+    """Return *candidate* only if it is a local path, else the overview URL.
+
+    Without this, ``?next=https://evil.example`` would redirect a user to an
+    attacker's site immediately after a successful sign-in - an open redirect.
+    """
+    if not candidate:
+        return None
+    # Reject absolute URLs, protocol-relative URLs and anything with a scheme.
+    if candidate.startswith("//") or "://" in candidate:
+        return None
+    if not candidate.startswith("/"):
+        return None
+    return candidate
+
+
 def login_required(view):
     @functools.wraps(view)
     def wrapped(*args, **kwargs):
         user = current_user()
         if not user:
-            return redirect(url_for("admin.login", next=request.path))
+            return _login_redirect()
         return view(*args, **kwargs)
     return wrapped
 
@@ -142,7 +173,7 @@ def super_required(view):
     def wrapped(*args, **kwargs):
         user = current_user()
         if not user:
-            return redirect(url_for("admin.login", next=request.path))
+            return _login_redirect()
         if not is_super(user):
             flash("That screen needs a super admin.", "warning")
             return redirect(url_for("admin.overview"))
@@ -216,7 +247,7 @@ def login():
                 session[SK_CSRF] = auth.new_csrf_token()
                 stores.admin.audit(user["tenant_id"], user, "login.success",
                                    detail=None, ip_hash=ip_hash)
-                return redirect(request.args.get("next")
+                return redirect(safe_next(request.args.get("next"))
                                 or url_for("admin.overview"))
             throttle.record(email, ip_hash, False)
             stores.admin.audit(None, None, "login.failed",
