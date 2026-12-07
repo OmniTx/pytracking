@@ -195,12 +195,18 @@ class Pytracking_WooCommerce {
     }
 
     private function get_received_order() {
-        if (!function_exists('is_order_received_page') || !is_order_received_page()) {
-            return false;
-        }
-        $order_id = absint(get_query_var('order-received'));
-        if (!$order_id && !empty($_GET['key'])) {
-            $order_id = wc_get_order_id_by_order_key(sanitize_text_field(wp_unslash($_GET['key'])));
+        $order_id = 0;
+        if (function_exists('is_order_received_page') && is_order_received_page()) {
+            $order_id = absint(get_query_var('order-received'));
+            if (!$order_id && !empty($_GET['key'])) {
+                $order_id = wc_get_order_id_by_order_key(sanitize_text_field(wp_unslash($_GET['key'])));
+            }
+        } elseif (!empty($_GET['wcf-key'])) {
+            $wcf_key = sanitize_text_field(wp_unslash($_GET['wcf-key']));
+            $order_id = wc_get_order_id_by_order_key($wcf_key);
+        } elseif (!empty($_GET['key']) && !empty($_GET['order_id'])) {
+            $key = sanitize_text_field(wp_unslash($_GET['key']));
+            $order_id = wc_get_order_id_by_order_key($key);
         }
         $order = $order_id ? wc_get_order($order_id) : false;
         if (!$order || !is_a($order, 'WC_Order') || $order->has_status(array('failed', 'cancelled', 'trash'))) {
@@ -250,6 +256,7 @@ class Pytracking_WooCommerce {
         !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
         n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
         n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
+        t.onerror=function(){if(window.location&&window.location.search.indexOf('pt_debug=1')!==-1&&window.console){console.error('[pytracking-wc] BLOCKED: https://connect.facebook.net/en_US/fbevents.js could not load (disable ad-blocker / Edge Tracking Prevention)');}};
         t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,
         document,'script','https://connect.facebook.net/en_US/fbevents.js');
         if (!window._ptMetaInited) {

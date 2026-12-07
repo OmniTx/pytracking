@@ -30,7 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
   order customer match keys on Thank You pages to avoid duplicate-pixel
   warnings), added cache/defer bypass attributes (`data-no-optimize`,
   `data-cfasync="false"`, `nowprocket`) for LiteSpeed/WP Rocket compatibility,
-  and added `?pt_debug=1` browser console verification logging.
+  and added `?pt_debug=1` browser console verification logging (including
+  blocked-pixel detection) plus CartFlows (`wcf-key`) Thank You page support.
 - **Configurable display & MySQL session timezone (`tracker/tz.py`)**: defaults
   to `UTC+06:00` (`PYTRACKING_TIMEZONE=+06:00`, accepting offsets like `+06:00`,
   `6+`, `UTC+6`, or IANA names like `Asia/Dhaka`), sets MySQL session
