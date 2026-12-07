@@ -89,17 +89,17 @@
   <div class="panel">
     <h2>Recent Incoming Events</h2>
     <div class="table-wrap">
-      <table class="table">
+      <table class="table table-cards">
         <thead><tr><th>Name</th><th>Event id</th><th>Match keys</th><th>Origin</th></tr></thead>
         <tbody>
           {% for ev in recent_events %}
           <tr>
-            <td><span class="pill">{{ ev.name }}</span></td>
-            <td><a href="{{ url_for('admin.event_detail', event_id=ev.id, tenant=tenant.id if tenant else None) }}"><code>{{ ev.event_id }}</code></a></td>
-            <td>
-              {% for b in ev.match_badges %}<span class="pill pill-active">{{ b }}</span> {% else %}<span class="muted">none</span>{% endfor %}
+            <td data-label="Name"><span class="pill">{{ ev.name }}</span></td>
+            <td data-label="Event id"><a href="{{ url_for('admin.event_detail', event_id=ev.id, tenant=tenant.id if tenant else None) }}"><code>{{ ev.event_id }}</code></a></td>
+            <td data-label="Match keys">
+              <span>{% for b in ev.match_badges %}<span class="pill pill-active">{{ b }}</span> {% else %}<span class="muted">none</span>{% endfor %}</span>
             </td>
-            <td class="muted">{{ ev.source_origin or '—' }}</td>
+            <td data-label="Origin" class="muted">{{ ev.source_origin or '—' }}</td>
           </tr>
           {% else %}
           <tr><td colspan="4" class="empty">No events yet.</td></tr>
@@ -112,15 +112,15 @@
   <div class="panel">
     <h2>Recent Outbound Deliveries</h2>
     <div class="table-wrap">
-      <table class="table">
+      <table class="table table-cards">
         <thead><tr><th>Dest</th><th>Status</th><th>Code</th><th>Error</th></tr></thead>
         <tbody>
           {% for d in recent_deliveries %}
           <tr>
-            <td><span class="pill pill-{{ d.destination_type or 'disabled' }}">{{ d.destination_type or d.destination_id }}</span></td>
-            <td><span class="pill pill-{{ d.status }}">{{ d.status }}</span></td>
-            <td>{{ d.last_status_code or '—' }}</td>
-            <td class="muted">{{ (d.last_error or '—')[:80] }}</td>
+            <td data-label="Dest"><span class="pill pill-{{ d.destination_type or 'disabled' }}">{{ d.destination_type or d.destination_id }}</span></td>
+            <td data-label="Status"><span class="pill pill-{{ d.status }}">{{ d.status }}</span></td>
+            <td data-label="Code">{{ d.last_status_code or '—' }}</td>
+            <td data-label="Error" class="muted">{{ (d.last_error or '—')[:80] }}</td>
           </tr>
           {% else %}
           <tr><td colspan="4" class="empty">No deliveries yet.</td></tr>

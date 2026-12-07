@@ -45,16 +45,16 @@
       </div>
     </div>
     <div class="table-wrap">
-      <table class="table">
+      <table class="table table-cards">
         <thead><tr><th>Key</th><th>Kind</th><th>Active</th><th>Created</th><th></th></tr></thead>
         <tbody>
           {% for key in keys %}
           <tr>
-            <td><code>{{ key.masked }}</code></td>
-            <td><span class="pill pill-{{ 'active' if key.kind == 'browser' else 'meta' }}">{{ key.kind }}</span></td>
-            <td><span class="pill pill-{{ 'active' if key.active else 'disabled' }}">{{ 'yes' if key.active else 'no' }}</span></td>
-            <td class="muted">{{ key.created_at }}</td>
-            <td>
+            <td data-label="Key"><code>{{ key.masked }}</code></td>
+            <td data-label="Kind"><span class="pill pill-{{ 'active' if key.kind == 'browser' else 'meta' }}">{{ key.kind }}</span></td>
+            <td data-label="Active"><span class="pill pill-{{ 'active' if key.active else 'disabled' }}">{{ 'yes' if key.active else 'no' }}</span></td>
+            <td data-label="Created" class="muted">{{ key.created_at }}</td>
+            <td class="actions">
               <form method="post" action="{{ url_for('admin.key_toggle', key_id=key.id) }}" class="inline">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="tenant" value="{{ tenant.id }}">
@@ -75,28 +75,28 @@
     <h2>Webhook Endpoints</h2>
     <p class="hint">Point your store's order/payment webhooks to one of these URLs using a <code>sk_...</code> server key and its signing secret:</p>
     <div class="table-wrap">
-      <table class="table">
+      <table class="table table-cards">
         <thead><tr><th>Platform</th><th>Endpoint URL</th><th>Signature Header</th></tr></thead>
         <tbody>
           <tr>
-            <td><span class="pill pill-meta">woocommerce</span></td>
-            <td><code>{{ request.url_root }}api/v2/wh/woocommerce?wk=sk_...</code></td>
-            <td class="muted"><code>X-WC-Webhook-Signature</code></td>
+            <td data-label="Platform"><span class="pill pill-meta">woocommerce</span></td>
+            <td data-label="URL"><code>{{ request.url_root }}api/v2/wh/woocommerce?wk=sk_...</code></td>
+            <td data-label="Header" class="muted"><code>X-WC-Webhook-Signature</code></td>
           </tr>
           <tr>
-            <td><span class="pill pill-active">shopify</span></td>
-            <td><code>{{ request.url_root }}api/v2/wh/shopify?wk=sk_...</code></td>
-            <td class="muted"><code>X-Shopify-Hmac-Sha256</code></td>
+            <td data-label="Platform"><span class="pill pill-active">shopify</span></td>
+            <td data-label="URL"><code>{{ request.url_root }}api/v2/wh/shopify?wk=sk_...</code></td>
+            <td data-label="Header" class="muted"><code>X-Shopify-Hmac-Sha256</code></td>
           </tr>
           <tr>
-            <td><span class="pill pill-google_ads">stripe</span></td>
-            <td><code>{{ request.url_root }}api/v2/wh/stripe?wk=sk_...</code></td>
-            <td class="muted"><code>Stripe-Signature</code></td>
+            <td data-label="Platform"><span class="pill pill-google_ads">stripe</span></td>
+            <td data-label="URL"><code>{{ request.url_root }}api/v2/wh/stripe?wk=sk_...</code></td>
+            <td data-label="Header" class="muted"><code>Stripe-Signature</code></td>
           </tr>
           <tr>
-            <td><span class="pill">generic</span></td>
-            <td><code>{{ request.url_root }}api/v2/wh/generic?wk=sk_...</code></td>
-            <td class="muted"><code>X-PT-Timestamp</code> + <code>X-PT-Signature</code></td>
+            <td data-label="Platform"><span class="pill">generic</span></td>
+            <td data-label="URL"><code>{{ request.url_root }}api/v2/wh/generic?wk=sk_...</code></td>
+            <td data-label="Header" class="muted"><code>X-PT-Timestamp</code> + <code>X-PT-Signature</code></td>
           </tr>
         </tbody>
       </table>

@@ -25,14 +25,14 @@
 
 <div class="panel">
   <div class="table-wrap">
-    <table class="table" id="delivery-table">
+    <table class="table table-cards" id="delivery-table">
       <thead><tr><th>Id</th><th>Event</th><th>Destination</th><th>Status</th><th>Attempts</th>
                  <th>Next attempt</th><th>Code</th><th>Error</th><th></th></tr></thead>
       <tbody>
         {% for d in deliveries %}
         <tr>
-          <td>{{ d.id }}</td>
-          <td>
+          <td data-label="Id">{{ d.id }}</td>
+          <td data-label="Event">
             {% if d.event_row_id %}
               <a href="{{ url_for('admin.event_detail', event_id=d.event_row_id, tenant=tenant.id if tenant else None) }}">
                 <span class="pill">{{ d.event_name or 'event' }}</span>
@@ -42,13 +42,13 @@
               <span class="muted">—</span>
             {% endif %}
           </td>
-          <td><span class="pill pill-{{ d.destination_type or 'disabled' }}">{{ d.destination_type or d.destination_id }}</span></td>
-          <td><span class="pill pill-{{ d.status }}">{{ d.status }}</span></td>
-          <td>{{ d.attempts }}</td>
-          <td class="muted">{{ d.next_attempt_at or '—' }}</td>
-          <td>{{ d.last_status_code or '—' }}</td>
-          <td class="muted">{{ (d.last_error or '—')[:120] }}</td>
-          <td>
+          <td data-label="Destination"><span class="pill pill-{{ d.destination_type or 'disabled' }}">{{ d.destination_type or d.destination_id }}</span></td>
+          <td data-label="Status"><span class="pill pill-{{ d.status }}">{{ d.status }}</span></td>
+          <td data-label="Attempts">{{ d.attempts }}</td>
+          <td data-label="Next attempt" class="muted">{{ d.next_attempt_at or '—' }}</td>
+          <td data-label="Code">{{ d.last_status_code or '—' }}</td>
+          <td data-label="Error" class="muted">{{ (d.last_error or '—')[:120] }}</td>
+          <td class="actions">
             {% if d.status == 'dead' %}
             <form method="post" action="{{ url_for('admin.delivery_requeue', delivery_id=d.id) }}" class="inline"
                   hx-post="{{ url_for('admin.delivery_requeue', delivery_id=d.id) }}"

@@ -12,7 +12,11 @@
 <header class="shell-header">
   <a class="brand" href="{{ url_for('admin.overview') }}">pytracking</a>
   {% if user %}
-  <nav class="shell-nav">
+  <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="shell-nav"
+          onclick="var n=document.getElementById('shell-nav'),m=document.getElementById('shell-meta');var o=n.classList.toggle('open');m.classList.toggle('open',o);this.setAttribute('aria-expanded',o?'true':'false');">
+    Menu{% if tenant %} · {{ tenant.slug }}{% endif %}
+  </button>
+  <nav class="shell-nav" id="shell-nav">
     <a class="{% if request.endpoint == 'admin.overview' %}active{% endif %}"
        href="{{ url_for('admin.overview', tenant=tenant.id if tenant else None) }}">Overview</a>
     <a class="{% if request.endpoint in ('admin.events', 'admin.event_detail') %}active{% endif %}"
@@ -32,7 +36,7 @@
        href="{{ url_for('admin.opinions') }}">Audit</a>
     {% endif %}
   </nav>
-  <div class="shell-meta">
+  <div class="shell-meta" id="shell-meta">
     {% if tenant %}<span class="tenant-tag">{{ tenant.slug }}</span>{% endif %}
     <span class="who">{{ user.email }}</span>
     <form method="post" action="{{ url_for('admin.logout') }}" class="inline">

@@ -8,16 +8,17 @@
 
 <div class="panel">
   <div class="table-wrap">
-    <table class="table">
+    <table class="table table-cards">
       <thead>
         <tr><th>Provider</th><th>Name</th><th>Configuration</th><th>Credentials</th><th>Status</th><th></th></tr>
       </thead>
       <tbody>
         {% for dest in destinations %}
         <tr>
-          <td><span class="pill">{{ dest.type }}</span></td>
-          <td>{{ dest.name }}</td>
-          <td>
+          <td data-label="Provider"><span class="pill">{{ dest.type }}</span></td>
+          <td data-label="Name">{{ dest.name }}</td>
+          <td data-label="Config">
+            <span>
             {% for key, value in dest.shown.items() %}
               <code>{{ key }}={{ value }}</code>{% if not loop.last %}<br>{% endif %}
             {% endfor %}
@@ -29,15 +30,18 @@
                 <span class="muted">live data</span>
               {% endif %}
             {% endif %}
+            </span>
           </td>
-          <td>
+          <td data-label="Credentials">
+            <span>
             {% if dest.redacted %}
               {% for key in dest.redacted %}<code>{{ key }}=set</code>{% if not loop.last %}<br>{% endif %}{% endfor %}
             {% else %}
               <span class="warn">none set</span>
             {% endif %}
+            </span>
           </td>
-          <td><span class="pill pill-{{ 'active' if dest.active else 'disabled' }}">{{ 'active' if dest.active else 'paused' }}</span></td>
+          <td data-label="Status"><span class="pill pill-{{ 'active' if dest.active else 'disabled' }}">{{ 'active' if dest.active else 'paused' }}</span></td>
           <td class="actions">
             <a class="btn btn-ghost btn-sm" href="{{ url_for('admin.destination_form', destination_id=dest.id, tenant=tenant.id if tenant else None) }}">Configure</a>
             <form method="post" action="{{ url_for('admin.destination_toggle', destination_id=dest.id) }}" class="inline">

@@ -29,14 +29,14 @@
   <div class="panel">
     <h2>Environment &amp; Security Checks</h2>
     <div class="table-wrap">
-      <table class="table">
+      <table class="table table-cards">
         <thead><tr><th>Check</th><th>Status</th><th>Detail</th></tr></thead>
         <tbody>
           {% for label, ok, detail in checks %}
           <tr>
-            <td>{{ label }}</td>
-            <td><span class="pill {{ 'pill-active' if ok else 'pill-dead' }}">{{ 'ok' if ok else 'check' }}</span></td>
-            <td class="muted">{{ detail }}</td>
+            <td data-label="Check">{{ label }}</td>
+            <td data-label="Status"><span class="pill {{ 'pill-active' if ok else 'pill-dead' }}">{{ 'ok' if ok else 'check' }}</span></td>
+            <td data-label="Detail" class="muted">{{ detail }}</td>
           </tr>
           {% endfor %}
         </tbody>
