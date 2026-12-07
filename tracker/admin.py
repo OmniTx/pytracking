@@ -246,7 +246,8 @@ def login():
         elif not csrf_ok_for_login():
             error = "Your session expired. Reload the page and try again."
         else:
-            user = stores.admin.find_user_by_email(email)
+            lookup = getattr(stores.admin, "find_user_for_login", None)
+            user = lookup(email) if lookup is not None else stores.admin.find_user_by_email(email)
             if user and user["active"] and auth.verify_password(
                     user["password_hash"], password):
                 throttle.record(email, ip_hash, True)
@@ -347,12 +348,76 @@ def reset_password():
                            csrf=csrf_token())
 
 
+@bp.route("/profile", methods=["GET", "POST"])
+@login_required
+def profile():
+    """Edit the signed-in user's name, username, email, or password."""
+    stores = get_stores()
+    user = current_user()
+    tenant_id = _tenant_arg(user)
+
+    if request.method == "POST":
+        if not require_csrf():
+            flash("Your session expired. Try again.", "error")
+            return redirect(url_for("admin.profile", tenant=tenant_id))
+
+        action = request.form.get("action") or "profile"
+        if action == "password":
+            current_pw = request.form.get("current_password") or ""
+            new_pw = request.form.get("password") or ""
+            confirm = request.form.get("password_confirm") or ""
+            if not auth.verify_password(user["password_hash"], current_pw):
+                flash("Current password is incorrect.", "error")
+            else:
+                problem = auth.password_problem(new_pw)
+                if problem:
+                    flash(problem, "error")
+                elif new_pw != confirm:
+                    flash("The two passwords do not match.", "error")
+                else:
+                    stores.admin.set_password(user["id"], auth.hash_password(new_pw))
+                    audit("password.change", "user", user["id"])
+                    flash("Password updated.", "success")
+            return redirect(url_for("admin.profile", tenant=tenant_id))
+
+        email = (request.form.get("email") or "").strip().lower()
+        name = (request.form.get("name") or "").strip()[:120]
+        username = (request.form.get("username") or "").strip().lower()
+
+        if not email or "@" not in email:
+            flash("Enter a valid email address.", "error")
+            return redirect(url_for("admin.profile", tenant=tenant_id))
+        if username:
+            if len(username) < 2 or len(username) > 64 or not all(
+                ch.isalnum() or ch in "._-" for ch in username
+            ):
+                flash("Username must be 2–64 characters (letters, digits, ., _, -).", "error")
+                return redirect(url_for("admin.profile", tenant=tenant_id))
+
+        try:
+            stores.admin.update_profile(
+                user["id"], email, name=name or None, username=username or None
+            )
+            audit("profile.update", "user", user["id"], email)
+            flash("Profile saved.", "success")
+        except Exception as exc:
+            msg = str(exc)
+            if "Duplicate" in msg or "1062" in msg:
+                flash("That email or username is already in use.", "error")
+            else:
+                flash("Could not update profile: {0}".format(exc), "error")
+        return redirect(url_for("admin.profile", tenant=tenant_id))
+
+    return render_template("admin/profile.html",
+                           tenant=_tenant_record(tenant_id))
+
+
 @bp.route("/password", methods=["POST"])
 @login_required
 def change_password():
     if not require_csrf():
         flash("Your session expired. Try again.", "error")
-        return redirect(url_for("admin.system_health"))
+        return redirect(url_for("admin.profile"))
     stores = get_stores()
     user = current_user()
     current_pw = request.form.get("current_password") or ""
@@ -361,19 +426,19 @@ def change_password():
 
     if not auth.verify_password(user["password_hash"], current_pw):
         flash("Current password is incorrect.", "error")
-        return redirect(url_for("admin.system_health"))
+        return redirect(url_for("admin.profile"))
     problem = auth.password_problem(new_pw)
     if problem:
         flash(problem, "error")
-        return redirect(url_for("admin.system_health"))
+        return redirect(url_for("admin.profile"))
     if new_pw != confirm:
         flash("The two passwords do not match.", "error")
-        return redirect(url_for("admin.system_health"))
+        return redirect(url_for("admin.profile"))
 
     stores.admin.set_password(user["id"], auth.hash_password(new_pw))
     audit("password.change", "user", user["id"])
     flash("Password updated.", "success")
-    return redirect(url_for("admin.system_health"))
+    return redirect(url_for("admin.profile"))
 
 
 # ---------------------------------------------------------------------------

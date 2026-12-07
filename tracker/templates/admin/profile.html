@@ -1,0 +1,53 @@
+{% extends "admin/base.html" %}
+{# SPDX-License-Identifier: Apache-2.0 #}
+{% block title %}Profile · pytracking{% endblock %}
+{% block body %}
+<div class="page-head">
+  <h1>Profile</h1>
+  <span class="pill">{{ user.role }}</span>
+</div>
+
+<div class="grid-2">
+  <div class="panel">
+    <h2>Account details</h2>
+    <form method="post" class="stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="action" value="profile">
+      {% if tenant %}<input type="hidden" name="tenant" value="{{ tenant.id }}">{% endif %}
+
+      <label for="name">Name</label>
+      <input id="name" name="name" value="{{ user.name or '' }}" placeholder="Your name">
+
+      <label for="username">Username</label>
+      <input id="username" name="username" value="{{ user.username or '' }}" placeholder="optional login username">
+      <p class="hint">Optional. You can sign in with either your email or username.</p>
+
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" value="{{ user.email }}" required>
+
+      <button class="btn" type="submit">Save profile</button>
+    </form>
+  </div>
+
+  <div class="panel">
+    <h2>Change password</h2>
+    <form method="post" class="stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="action" value="password">
+      {% if tenant %}<input type="hidden" name="tenant" value="{{ tenant.id }}">{% endif %}
+
+      <label for="current_password">Current password</label>
+      <input id="current_password" name="current_password" type="password" autocomplete="current-password" required>
+
+      <label for="new_password">New password</label>
+      <input id="new_password" name="password" type="password" autocomplete="new-password" required>
+      <p class="hint">At least 8 characters.</p>
+
+      <label for="confirm_password">Confirm new password</label>
+      <input id="confirm_password" name="password_confirm" type="password" autocomplete="new-password" required>
+
+      <button class="btn" type="submit">Update password</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

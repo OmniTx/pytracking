@@ -35,10 +35,12 @@
     <a class="{% if request.endpoint == 'admin.opinions' %}active{% endif %}"
        href="{{ url_for('admin.opinions') }}">Audit</a>
     {% endif %}
+    <a class="{% if request.endpoint == 'admin.profile' %}active{% endif %}"
+       href="{{ url_for('admin.profile', tenant=tenant.id if tenant else None) }}">Profile</a>
   </nav>
   <div class="shell-meta" id="shell-meta">
     {% if tenant %}<span class="tenant-tag">{{ tenant.slug }}</span>{% endif %}
-    <span class="who">{{ user.email }}</span>
+    <a class="who" href="{{ url_for('admin.profile', tenant=tenant.id if tenant else None) }}">{{ user.name or user.username or user.email }}</a>
     <form method="post" action="{{ url_for('admin.logout') }}" class="inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button class="btn btn-ghost btn-sm" type="submit">Sign out</button>

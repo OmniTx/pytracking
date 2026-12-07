@@ -461,6 +461,63 @@ class StapeAdminScreensTests(unittest.TestCase):
             self.assertEqual(chg.status_code, 302)
             self.assertTrue(_auth.verify_password(admin.users[1]["password_hash"], "nextpass"))
 
+    def test_profile_page_updates_name_username_email_and_login_by_username(self):
+        admin = FakeAdmin()
+        tenants = FakeTenants()
+        updated = []
+
+        def update_profile(user_id, email, name=None, username=None):
+            updated.append((user_id, email, name, username))
+            admin.users[user_id]["email"] = email
+            admin.users[user_id]["name"] = name
+            admin.users[user_id]["username"] = username
+
+        admin.update_profile = update_profile
+        admin.find_user_for_login = lambda ident: next(
+            (u for u in admin.users.values()
+             if u.get("email") == ident or u.get("username") == ident),
+            None,
+        )
+        stores = type("S", (), {"admin": admin, "tenants": tenants})()
+
+        with patch("tracker.admin.get_stores", return_value=stores), \
+             patch.dict(os.environ, {
+                 "PYTRACKING_SESSION_SECRET": "s" * 40,
+                 "PYTRACKING_IP_SALT": "salt",
+             }):
+            client = passenger_wsgi.application.test_client()
+            with client.session_transaction() as sess:
+                sess["uid"] = 1
+                sess["csrf"] = "c2"
+
+            page = client.get("/admin/profile")
+            self.assertEqual(page.status_code, 200)
+            self.assertIn("Account details", page.get_data(as_text=True))
+
+            save = client.post("/admin/profile", data={
+                "action": "profile",
+                "name": "Owner Name",
+                "username": "owner_1",
+                "email": "owner@example.com",
+                "csrf_token": "c2",
+            })
+            self.assertEqual(save.status_code, 302)
+            self.assertEqual(updated, [(1, "owner@example.com", "Owner Name", "owner_1")])
+
+            # Sign out and sign back in using the username
+            client.post("/admin/logout", data={"csrf_token": "c2"})
+            client.get("/admin/login")
+            with client.session_transaction() as sess:
+                login_csrf = sess["csrf"]
+            login_resp = client.post("/admin/login", data={
+                "email": "owner_1",
+                "password": "Good-Passw0rd!",
+                "csrf_token": login_csrf,
+            })
+            self.assertEqual(login_resp.status_code, 302)
+            with client.session_transaction() as sess:
+                self.assertEqual(sess["uid"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

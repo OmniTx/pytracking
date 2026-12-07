@@ -49,6 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 
 ### Changed
 
+- **Admin Profile page (`/admin/profile`, `007_user_profile.sql`)**: edit
+  display name, optional login username, email, and password in one place,
+  with support for signing in via either email or username.
 - Lowered admin password requirement from 12 characters with mixed-case/digit
   rules to 8+ characters, and added easy password recovery via `/admin/reset`
   (using `PYTRACKING_SECRET_KEY` / `PYTRACKING_RECOVERY_KEY`), `/admin/password`

@@ -16,22 +16,43 @@ class AdminStore:
     # -- users ------------------------------------------------------------
 
     def find_user_by_email(self, email):
-        with self.connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT id, tenant_id, email, password_hash, role, active "
-                "FROM users WHERE email = %s LIMIT 1",
-                (email,),
-            )
-            return _user_row(cursor.fetchone())
+        return self._find_user_where("email = %s", (email,))
+
+    def find_user_for_login(self, identifier):
+        """Find a user by email or username."""
+        try:
+            with self.connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id, tenant_id, email, password_hash, role, active, "
+                    "       name, username "
+                    "FROM users WHERE email = %s OR username = %s LIMIT 1",
+                    (identifier, identifier),
+                )
+                return _user_row(cursor.fetchone())
+        except Exception:
+            return self.find_user_by_email(identifier)
 
     def find_user(self, user_id):
-        with self.connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT id, tenant_id, email, password_hash, role, active "
-                "FROM users WHERE id = %s LIMIT 1",
-                (user_id,),
-            )
-            return _user_row(cursor.fetchone())
+        return self._find_user_where("id = %s", (user_id,))
+
+    def _find_user_where(self, clause, args):
+        try:
+            with self.connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id, tenant_id, email, password_hash, role, active, "
+                    "       name, username "
+                    "FROM users WHERE " + clause + " LIMIT 1",
+                    args,
+                )
+                return _user_row(cursor.fetchone())
+        except Exception:
+            with self.connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id, tenant_id, email, password_hash, role, active "
+                    "FROM users WHERE " + clause + " LIMIT 1",
+                    args,
+                )
+                return _user_row(cursor.fetchone())
 
     def count_users(self):
         with self.connection.cursor() as cursor:
@@ -39,16 +60,28 @@ class AdminStore:
             return cursor.fetchone()[0]
 
     def list_users(self, tenant_id=None):
-        sql = ("SELECT id, tenant_id, email, password_hash, role, active "
-               "FROM users")
-        args = ()
-        if tenant_id is not None:
-            sql += " WHERE tenant_id = %s"
-            args = (tenant_id,)
-        sql += " ORDER BY id"
-        with self.connection.cursor() as cursor:
-            cursor.execute(sql, args)
-            return [_user_row(row) for row in cursor.fetchall()]
+        try:
+            sql = ("SELECT id, tenant_id, email, password_hash, role, active, "
+                   "       name, username FROM users")
+            args = ()
+            if tenant_id is not None:
+                sql += " WHERE tenant_id = %s"
+                args = (tenant_id,)
+            sql += " ORDER BY id"
+            with self.connection.cursor() as cursor:
+                cursor.execute(sql, args)
+                return [_user_row(row) for row in cursor.fetchall()]
+        except Exception:
+            sql = ("SELECT id, tenant_id, email, password_hash, role, active "
+                   "FROM users")
+            args = ()
+            if tenant_id is not None:
+                sql += " WHERE tenant_id = %s"
+                args = (tenant_id,)
+            sql += " ORDER BY id"
+            with self.connection.cursor() as cursor:
+                cursor.execute(sql, args)
+                return [_user_row(row) for row in cursor.fetchall()]
 
     def create_user(self, email, password_hash, role, tenant_id=None):
         with self.connection.cursor() as cursor:
@@ -60,6 +93,26 @@ class AdminStore:
             user_id = cursor.lastrowid
         self.connection.commit()
         return user_id
+
+    def update_profile(self, user_id, email, name=None, username=None):
+        """Update email, display name, and optional username."""
+        with self.connection.cursor() as cursor:
+            try:
+                cursor.execute(
+                    "UPDATE users SET email = %s, name = %s, username = %s "
+                    "WHERE id = %s",
+                    (email, name or None, username or None, user_id),
+                )
+            except Exception as exc:
+                # Fall back to email-only if migration 007 has not been run yet.
+                if "Unknown column" in str(exc):
+                    cursor.execute(
+                        "UPDATE users SET email = %s WHERE id = %s",
+                        (email, user_id),
+                    )
+                else:
+                    raise
+        self.connection.commit()
 
     def set_password(self, user_id, password_hash):
         with self.connection.cursor() as cursor:
@@ -184,4 +237,6 @@ def _user_row(row):
         "password_hash": row[3],
         "role": row[4],
         "active": bool(row[5]),
+        "name": row[6] if len(row) > 6 else None,
+        "username": row[7] if len(row) > 7 else None,
     }
