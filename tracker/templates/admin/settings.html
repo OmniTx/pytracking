@@ -115,7 +115,7 @@
       <ol style="padding-left:1.25rem;margin:.5rem 0">
         <li>Paste <strong>Server URL</strong>: <code>{{ request.url_root.rstrip('/') }}</code></li>
         <li>Paste your <code>wk_...</code> Browser Write Key and add your store origin under <strong>Allowed Origins</strong>.</li>
-        <li>Enable <strong>GTM dataLayer</strong> &amp; <strong>Meta Pixel Deduplication</strong> so browser pixels and server events share the exact same <code>event_id</code> (<code>wc-&lt;order_id&gt;</code> on purchases).</li>
+        <li>Enable <strong>GTM dataLayer</strong> &amp; <strong>Meta Pixel Deduplication</strong>, and enter your <strong>Meta Pixel ID</strong> if you removed PixelYourSite so Browser Pixel and Server CAPI fire paired events sharing the exact same <code>event_id</code> (<code>wc-&lt;order_id&gt;</code> on purchases).</li>
         <li>Optional: add your <code>sk_...</code> Server Key + Secret (or a WooCommerce webhook to <code>/api/v2/wh/woocommerce?wk=sk_...</code>) so paid orders always fire even if the buyer closes the browser.</li>
       </ol>
     </div>

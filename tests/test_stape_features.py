@@ -339,6 +339,8 @@ class StapeAdminScreensTests(unittest.TestCase):
         resp = self.client.get("/admin/settings/woocommerce-plugin.php")
         self.assertEqual(resp.status_code, 200)
         self.assertIn(b"Pytracking_WooCommerce", resp.data)
+        self.assertIn(b"meta_pixel_id", resp.data)
+        self.assertIn(b"woocommerce_order_status_processing", resp.data)
 
     def test_event_detail_shows_per_destination_mapped_payload(self):
         body = self.client.get("/admin/events/1").get_data(as_text=True)

@@ -23,6 +23,7 @@ class Pytracking_WooCommerce {
         add_action('woocommerce_checkout_create_order', array($this, 'save_order_attribution_meta'), 20, 2);
         add_action('woocommerce_store_api_checkout_update_order_meta', array($this, 'save_order_attribution_meta_blocks'), 20);
         add_action('woocommerce_payment_complete', array($this, 'send_server_purchase'), 20);
+        add_action('woocommerce_order_status_processing', array($this, 'send_server_purchase'), 20);
         add_action('woocommerce_order_status_completed', array($this, 'send_server_purchase'), 20);
     }
 
@@ -84,13 +85,14 @@ class Pytracking_WooCommerce {
 
     public static function defaults() {
         return array(
-            'server_url'   => '',
-            'write_key'    => '',
-            'stealth_mode' => 1,
-            'datalayer'    => 1,
-            'meta_dedupe'  => 1,
-            'server_key'   => '',
-            'server_secret'=> '',
+            'server_url'    => '',
+            'write_key'     => '',
+            'stealth_mode'  => 1,
+            'datalayer'     => 1,
+            'meta_dedupe'   => 1,
+            'meta_pixel_id' => '',
+            'server_key'    => '',
+            'server_secret' => '',
         );
     }
 
@@ -121,6 +123,7 @@ class Pytracking_WooCommerce {
         $out['stealth_mode']  = !empty($input['stealth_mode']) ? 1 : 0;
         $out['datalayer']     = !empty($input['datalayer']) ? 1 : 0;
         $out['meta_dedupe']   = !empty($input['meta_dedupe']) ? 1 : 0;
+        $out['meta_pixel_id'] = preg_replace('/[^0-9]/', '', isset($input['meta_pixel_id']) ? (string) $input['meta_pixel_id'] : '');
         $out['server_key']    = sanitize_text_field(isset($input['server_key']) ? $input['server_key'] : '');
         $out['server_secret'] = sanitize_text_field(isset($input['server_secret']) ? $input['server_secret'] : '');
         return $out;
@@ -165,6 +168,13 @@ class Pytracking_WooCommerce {
                         </td>
                     </tr>
                     <tr>
+                        <th scope="row"><label for="pt_pixel">Meta Pixel ID (optional)</label></th>
+                        <td>
+                            <input id="pt_pixel" type="text" class="regular-text" name="<?php echo esc_attr(self::OPTION_KEY); ?>[meta_pixel_id]" value="<?php echo esc_attr($s['meta_pixel_id']); ?>" placeholder="e.g. 1180740448241297">
+                            <p class="description">Recommended if you removed PixelYourSite and do not load Meta Pixel via GTM. Loads <code>fbevents.js</code> cleanly and sends paired Browser + Server events with the exact same <code>event_id</code>.</p>
+                        </td>
+                    </tr>
+                    <tr>
                         <th scope="row"><label for="pt_sk">Server Key (<code>sk_...</code>, optional)</label></th>
                         <td>
                             <input id="pt_sk" type="text" class="regular-text" name="<?php echo esc_attr(self::OPTION_KEY); ?>[server_key]" value="<?php echo esc_attr($s['server_key']); ?>" placeholder="sk_...">
@@ -194,7 +204,24 @@ class Pytracking_WooCommerce {
         }
         $sdk_url = $s['server_url'] . (!empty($s['stealth_mode']) ? '/m/sdk.js' : '/static/pytracking.js');
         $collect_url = $s['server_url'] . (!empty($s['stealth_mode']) ? '/c/ev' : '/api/v2/ev');
-        ?>
+        $pixel_id = !empty($s['meta_pixel_id']) ? preg_replace('/[^0-9]/', '', (string) $s['meta_pixel_id']) : '';
+        $adv_match = array();
+        if (is_user_logged_in()) {
+            $u = wp_get_current_user();
+            if (!empty($u->user_email)) {
+                $adv_match['em'] = $this->sha256_norm($u->user_email);
+            }
+        }
+        if ($pixel_id !== '') : ?>
+        <script>
+        !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+        n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
+        n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
+        t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,
+        document,'script','https://connect.facebook.net/en_US/fbevents.js');
+        fbq('init', <?php echo wp_json_encode($pixel_id); ?><?php if (!empty($adv_match)) : ?>, <?php echo wp_json_encode($adv_match); ?><?php endif; ?>);
+        </script>
+        <?php endif; ?>
         <script src="<?php echo esc_url($sdk_url); ?>"></script>
         <script>
         if (window.pytracking) {
@@ -254,34 +281,57 @@ class Pytracking_WooCommerce {
 
         if (function_exists('is_product') && is_product()) {
             global $product;
+            if (!$product || !is_a($product, 'WC_Product')) {
+                $product = wc_get_product(get_the_ID());
+            }
             if ($product && is_a($product, 'WC_Product')) {
+                $pid_or_sku = (string) ($product->get_sku() ?: $product->get_id());
+                $price = (float) $product->get_price();
                 $events_to_fire[] = array(
                     'name' => 'view_item',
                     'meta' => 'ViewContent',
                     'props' => array(
-                        'currency' => get_woocommerce_currency(),
-                        'value'    => (float) $product->get_price(),
-                        'content_ids' => array((string) ($product->get_sku() ?: $product->get_id())),
+                        'currency'     => get_woocommerce_currency(),
+                        'value'        => $price,
+                        'content_ids'  => array($pid_or_sku),
                         'content_name' => $product->get_name(),
                         'content_type' => 'product',
+                        'contents'     => array(array(
+                            'id'         => $pid_or_sku,
+                            'quantity'   => 1,
+                            'item_price' => $price,
+                        )),
                     ),
                 );
             }
         } elseif (function_exists('is_order_received_page') && is_order_received_page()) {
             $order_id = absint(get_query_var('order-received'));
+            if (!$order_id && !empty($_GET['key'])) {
+                $order_id = wc_get_order_id_by_order_key(sanitize_text_field(wp_unslash($_GET['key'])));
+            }
             $order = $order_id ? wc_get_order($order_id) : false;
-            if ($order && is_a($order, 'WC_Order')) {
+            if ($order && is_a($order, 'WC_Order') && !$order->has_status(array('failed', 'cancelled', 'trash'))) {
                 $items = array();
+                $contents = array();
                 $ids = array();
+                $num_items = 0;
                 foreach ($order->get_items() as $item) {
                     $prod = $item->get_product();
-                    $sku_or_id = $prod ? ($prod->get_sku() ?: $prod->get_id()) : $item->get_product_id();
-                    $ids[] = (string) $sku_or_id;
+                    $sku_or_id = (string) ($prod ? ($prod->get_sku() ?: $prod->get_id()) : $item->get_product_id());
+                    $qty = max(1, (int) $item->get_quantity());
+                    $unit_price = (float) $order->get_item_total($item, false, false);
+                    $ids[] = $sku_or_id;
+                    $num_items += $qty;
+                    $contents[] = array(
+                        'id'         => $sku_or_id,
+                        'quantity'   => $qty,
+                        'item_price' => $unit_price,
+                    );
                     $items[] = array(
-                        'item_id'   => (string) $sku_or_id,
+                        'item_id'   => $sku_or_id,
                         'item_name' => $item->get_name(),
-                        'quantity'  => (int) $item->get_quantity(),
-                        'price'     => (float) $order->get_item_total($item, false, false),
+                        'quantity'  => $qty,
+                        'price'     => $unit_price,
                     );
                 }
                 $props = array(
@@ -291,6 +341,8 @@ class Pytracking_WooCommerce {
                     'currency'    => $order->get_currency(),
                     'content_ids' => $ids,
                     'content_type'=> 'product',
+                    'contents'    => $contents,
+                    'num_items'   => $num_items,
                     'items'       => $items,
                 );
                 if ($order->get_billing_email()) $props['em'] = $this->sha256_norm($order->get_billing_email());
@@ -307,13 +359,19 @@ class Pytracking_WooCommerce {
             }
         } elseif (function_exists('is_checkout') && is_checkout() && WC()->cart) {
             $items = array();
+            $ids = array();
+            $num_items = 0;
             foreach (WC()->cart->get_cart() as $cart_item) {
                 $prod = $cart_item['data'];
                 if ($prod) {
+                    $cid = (string) ($prod->get_sku() ?: $prod->get_id());
+                    $qty = max(1, (int) $cart_item['quantity']);
+                    $ids[] = $cid;
+                    $num_items += $qty;
                     $items[] = array(
-                        'item_id'   => (string) ($prod->get_sku() ?: $prod->get_id()),
+                        'item_id'   => $cid,
                         'item_name' => $prod->get_name(),
-                        'quantity'  => (int) $cart_item['quantity'],
+                        'quantity'  => $qty,
                         'price'     => (float) $prod->get_price(),
                     );
                 }
@@ -322,17 +380,22 @@ class Pytracking_WooCommerce {
                 'name' => 'checkout',
                 'meta' => 'InitiateCheckout',
                 'props' => array(
-                    'value'    => (float) WC()->cart->get_total('edit'),
-                    'currency' => get_woocommerce_currency(),
-                    'items'    => $items,
+                    'value'       => (float) WC()->cart->get_total('edit'),
+                    'currency'    => get_woocommerce_currency(),
+                    'content_ids' => $ids,
+                    'content_type'=> 'product',
+                    'num_items'   => $num_items,
+                    'items'       => $items,
                 ),
             );
         }
+        $pixel_id = !empty($s['meta_pixel_id']) ? preg_replace('/[^0-9]/', '', (string) $s['meta_pixel_id']) : '';
         ?>
         <script>
         (function () {
             if (!window.pytracking) return;
             var metaDedupe = <?php echo $meta_dedupe ? 'true' : 'false'; ?>;
+            var metaPixelId = <?php echo wp_json_encode($pixel_id); ?>;
             var queued = <?php echo wp_json_encode($events_to_fire); ?>;
             queued.forEach(function (ev) {
                 if (ev.name === 'purchase' && ev.props && ev.props.event_id && window.sessionStorage) {
@@ -340,14 +403,26 @@ class Pytracking_WooCommerce {
                     if (sessionStorage.getItem(seenKey)) return;
                     sessionStorage.setItem(seenKey, '1');
                 }
+                if (ev.name === 'purchase' && metaPixelId && typeof window.fbq === 'function' && ev.props) {
+                    var adv = {};
+                    ['em', 'ph', 'fn', 'ln', 'ct', 'st', 'zp', 'country', 'external_id'].forEach(function (k) {
+                        if (ev.props[k]) adv[k] = ev.props[k];
+                    });
+                    if (Object.keys(adv).length) {
+                        window.fbq('init', metaPixelId, adv);
+                    }
+                }
                 var eid = window.pytracking.track(ev.name, ev.props);
                 if (metaDedupe && typeof window.fbq === 'function' && eid) {
-                    window.fbq('track', ev.meta, {
-                        value: ev.props.value,
-                        currency: ev.props.currency,
-                        content_ids: ev.props.content_ids,
-                        content_type: ev.props.content_type
-                    }, { eventID: eid });
+                    var fbProps = {};
+                    if (ev.props.value !== undefined) fbProps.value = ev.props.value;
+                    if (ev.props.currency) fbProps.currency = ev.props.currency;
+                    if (ev.props.content_ids) fbProps.content_ids = ev.props.content_ids;
+                    if (ev.props.content_type) fbProps.content_type = ev.props.content_type;
+                    if (ev.props.contents) fbProps.contents = ev.props.contents;
+                    if (ev.props.num_items !== undefined) fbProps.num_items = ev.props.num_items;
+                    if (ev.props.content_name) fbProps.content_name = ev.props.content_name;
+                    window.fbq('track', ev.meta, fbProps, { eventID: eid });
                 }
             });
 

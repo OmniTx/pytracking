@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 
 ### Added
 
+- **WooCommerce built-in Meta Pixel loader (`integrations/woocommerce/pytracking-woocommerce.php`)**:
+  added optional `Meta Pixel ID` setting (for sites replacing PixelYourSite
+  directly), customer advanced-matching keys on `Purchase`, `order-received`
+  query-key fallback, `processing` status server-purchase hook (for COD /
+  mobile payments), and full `contents` / `num_items` parity between browser
+  `fbq()` and server CAPI events using shared `wc-<order_id>` deduplication.
 - **Configurable display & MySQL session timezone (`tracker/tz.py`)**: defaults
   to `UTC+06:00` (`PYTRACKING_TIMEZONE=+06:00`, accepting offsets like `+06:00`,
   `6+`, `UTC+6`, or IANA names like `Asia/Dhaka`), sets MySQL session
