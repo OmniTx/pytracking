@@ -320,6 +320,34 @@ missing, `/admin` returns 503 naming the one it needs.
 
 **Re-run Pip Install** first — `argon2-cffi` and `cryptography` are new.
 
+> **The Pip Install button reads the wrong file.** It installs from the
+> *Application root*, which here is the document root `~/my.herbsworld.net`;
+> the requirements file lives in the checkout. It reports success while
+> installing nothing useful, and `/admin` then fails with
+> `ModuleNotFoundError: No module named 'argon2'`.
+>
+> Use `install_deps.py` instead, from the panel's script box:
+>
+> ```
+> /home/herbswor/repositories/pytracking/install_deps.py
+> ```
+>
+> It runs pip with the interpreter already executing (the app's venv), against
+> the repository's `requirements.txt`, then prints which imports work before
+> and after. If anything is still missing it says so rather than reporting
+> success.
+
+### Generating the secrets without a terminal
+
+```
+/home/herbswor/repositories/pytracking/genkeys.py
+```
+
+Prints `PYTRACKING_SESSION_SECRET` and `PYTRACKING_SECRET_KEY` once, using only
+the standard library, so it works before `cryptography` is installed. Paste
+both into the Environment variables section, then click **Update** — adding a
+variable without Update does nothing.
+
 ### First run
 
 Open `https://my.herbsworld.net/admin`. With no accounts it redirects to the
