@@ -4,10 +4,7 @@
 {% block body %}
 <p><a href="{{ url_for('admin.destinations', tenant=tenant.id if tenant else None) }}">&larr; Back to Destinations</a></p>
 <div class="page-head">
-  <div>
-    <h1>{{ dest.type }} · {{ dest.name }}</h1>
-    <p class="subtitle">Update identifiers, credentials, and event routing filters.</p>
-  </div>
+  <h1>{{ dest.type }} · {{ dest.name }}</h1>
 </div>
 
 {% if error %}<div class="notice notice-error">{{ error }}</div>{% endif %}

@@ -3,13 +3,10 @@
 {% block title %}Overview · pytracking{% endblock %}
 {% block body %}
 <div class="page-head">
-  <div>
-    <h1>Overview</h1>
-    <p class="subtitle">Server-side ingestion, match quality, and delivery health.</p>
-  </div>
+  <h1>Overview</h1>
   <div class="actions">
-    <a class="btn btn-ghost" href="{{ url_for('admin.debug', tenant=tenant.id if tenant else None) }}">Live Debugger</a>
-    <a class="btn" href="{{ url_for('admin.destinations', tenant=tenant.id if tenant else None) }}">+ Add Destination</a>
+    <a class="btn btn-ghost" href="{{ url_for('admin.debug', tenant=tenant.id if tenant else None) }}">Debugger</a>
+    <a class="btn" href="{{ url_for('admin.destinations', tenant=tenant.id if tenant else None) }}">Destinations</a>
   </div>
 </div>
 
@@ -31,34 +28,34 @@
   </div>
   <div class="metric metric-ok">
     <div class="metric-value">{{ stats.success_rate }}%</div>
-    <div class="metric-label">Delivery success rate</div>
+    <div class="metric-label">Delivery hit rate</div>
   </div>
   <div class="metric">
     <div class="metric-value">{{ stats.deliveries.get('pending', 0) }}</div>
-    <div class="metric-label">Pending deliveries</div>
+    <div class="metric-label">Pending</div>
   </div>
   <div class="metric {% if stats.deliveries.get('dead') %}metric-bad{% endif %}">
     <div class="metric-value">{{ stats.deliveries.get('dead', 0) }}</div>
-    <div class="metric-label">Dead letters</div>
+    <div class="metric-label">Misses (dead)</div>
   </div>
   <div class="metric">
     <div class="metric-value">{{ stats.visitor_profiles }}</div>
-    <div class="metric-label">Stitched visitor profiles</div>
+    <div class="metric-label">Visitor profiles</div>
   </div>
 </div>
 
 <div class="panel">
   <div class="panel-head">
-    <h2>Event Match Quality (EMQ)</h2>
-    <span class="muted">Coverage across {{ emq.total }} recent event{{ '' if emq.total == 1 else 's' }}</span>
+    <h2>Event Match Quality</h2>
+    <span class="muted">Last {{ emq.total }} event{{ '' if emq.total == 1 else 's' }}</span>
   </div>
   <div class="emq-grid">
-    {% for key, label in [('em', 'Hashed Email (em)'), ('ph', 'Hashed Phone (ph)'), ('ua', 'User Agent'), ('fbp_fbc', 'Click / Browser IDs (fbp/fbc)'), ('client_id', 'First-party _pt_id'), ('geo', 'Geo (Country / City)')] %}
+    {% for key, label in [('em', 'Email (em)'), ('ph', 'Phone (ph)'), ('ua', 'User Agent'), ('fbp_fbc', 'fbp / fbc / click id'), ('client_id', '_pt_id cookie'), ('geo', 'Geo (country / city)')] %}
     {% set pct = emq.pct.get(key, 0) %}
-    <div class="emq-item">
+    <div>
       <div class="emq-row">
         <span>{{ label }}</span>
-        <strong>{{ pct }}%</strong>
+        <span>{{ pct }}%</span>
       </div>
       <div class="progress">
         <div class="progress-fill {% if pct >= 70 %}good{% elif pct >= 30 %}warn{% endif %}" style="width: {{ pct }}%"></div>
@@ -72,7 +69,7 @@
   <div class="panel">
     <div class="panel-head">
       <h2>Tenants</h2>
-      <a class="btn btn-ghost btn-sm" href="{{ url_for('admin.settings', tenant=tenant.id if tenant else (tenants[0].id if tenants else None)) }}">Keys &amp; SDK</a>
+      <a href="{{ url_for('admin.settings', tenant=tenant.id if tenant else (tenants[0].id if tenants else None)) }}">Settings &rarr;</a>
     </div>
     <div class="table-wrap">
       <table class="table">
@@ -99,7 +96,7 @@
   <div class="panel">
     <div class="panel-head">
       <h2>Recent events</h2>
-      <a class="btn btn-ghost btn-sm" href="{{ url_for('admin.events', tenant=tenant.id if tenant else None) }}">All events &rarr;</a>
+      <a href="{{ url_for('admin.events', tenant=tenant.id if tenant else None) }}">All events &rarr;</a>
     </div>
     {% if recent %}
     <div class="table-wrap">
@@ -109,8 +106,8 @@
           {% for event in recent %}
           <tr>
             <td class="muted">{{ event.received_at }}</td>
-            <td><span class="pill">{{ event.name }}</span></td>
-            <td><a href="{{ url_for('admin.event_detail', event_id=event.id) }}"><code>{{ event.event_id }}</code></a></td>
+            <td>{{ event.name }}</td>
+            <td><a href="{{ url_for('admin.event_detail', event_id=event.id, tenant=tenant.id if tenant else None) }}"><code>{{ event.event_id }}</code></a></td>
             <td class="muted">{{ event.source_origin or '—' }}</td>
           </tr>
           {% endfor %}

@@ -19,8 +19,35 @@ class Pytracking_WooCommerce {
         add_action('admin_init', array($this, 'register_settings'));
         add_action('wp_head', array($this, 'render_head_sdk'), 20);
         add_action('wp_footer', array($this, 'render_footer_events'), 20);
+        add_action('woocommerce_checkout_create_order', array($this, 'save_order_attribution_meta'), 20, 2);
+        add_action('woocommerce_store_api_checkout_update_order_meta', array($this, 'save_order_attribution_meta_blocks'), 20);
         add_action('woocommerce_payment_complete', array($this, 'send_server_purchase'), 20);
         add_action('woocommerce_order_status_completed', array($this, 'send_server_purchase'), 20);
+    }
+
+    public function save_order_attribution_meta($order, $data = array()) {
+        if (!$order || !is_a($order, 'WC_Order')) {
+            return;
+        }
+        if (!empty($_COOKIE['_pt_id'])) {
+            $order->update_meta_data('_pt_id', sanitize_text_field(wp_unslash($_COOKIE['_pt_id'])));
+        }
+        if (!empty($_COOKIE['_fbp'])) {
+            $order->update_meta_data('_pt_fbp', sanitize_text_field(wp_unslash($_COOKIE['_fbp'])));
+        }
+        if (!empty($_COOKIE['_fbc'])) {
+            $order->update_meta_data('_pt_fbc', sanitize_text_field(wp_unslash($_COOKIE['_fbc'])));
+        }
+        if (!empty($_SERVER['HTTP_USER_AGENT'])) {
+            $order->update_meta_data('_pt_ua', substr(sanitize_text_field(wp_unslash($_SERVER['HTTP_USER_AGENT'])), 0, 255));
+        }
+    }
+
+    public function save_order_attribution_meta_blocks($order) {
+        $this->save_order_attribution_meta($order);
+        if ($order && is_a($order, 'WC_Order')) {
+            $order->save_meta_data();
+        }
     }
 
     public static function defaults() {
@@ -310,9 +337,25 @@ class Pytracking_WooCommerce {
         if ($order->get_billing_city()) $user_data['ct'] = strtolower($order->get_billing_city());
         if ($order->get_billing_postcode()) $user_data['zp'] = strtolower($order->get_billing_postcode());
         if ($order->get_customer_id()) $user_data['external_id'] = (string) $order->get_customer_id();
-        if (!empty($_COOKIE['_pt_id'])) $user_data['client_id'] = sanitize_text_field(wp_unslash($_COOKIE['_pt_id']));
-        if (!empty($_COOKIE['_fbp'])) $user_data['fbp'] = sanitize_text_field(wp_unslash($_COOKIE['_fbp']));
-        if (!empty($_COOKIE['_fbc'])) $user_data['fbc'] = sanitize_text_field(wp_unslash($_COOKIE['_fbc']));
+        $pt_id = $order->get_meta('_pt_id');
+        $fbp   = $order->get_meta('_pt_fbp');
+        $fbc   = $order->get_meta('_pt_fbc');
+        $ua    = $order->get_meta('_pt_ua');
+        if ($pt_id) $user_data['client_id'] = $pt_id;
+        if ($fbp) $user_data['fbp'] = $fbp;
+        if ($fbc) $user_data['fbc'] = $fbc;
+        if ($ua) $user_data['client_user_agent'] = $ua;
+
+        $items = array();
+        foreach ($order->get_items() as $item) {
+            $prod = $item->get_product();
+            $items[] = array(
+                'item_id'   => (string) ($prod ? ($prod->get_sku() ?: $prod->get_id()) : $item->get_product_id()),
+                'item_name' => $item->get_name(),
+                'quantity'  => (int) $item->get_quantity(),
+                'price'     => (float) $order->get_item_total($item, false, false),
+            );
+        }
 
         $payload = wp_json_encode(array(
             'wk'         => $s['server_key'],
@@ -325,6 +368,7 @@ class Pytracking_WooCommerce {
                 'order_id' => (string) $order->get_order_number(),
                 'value'    => (float) $order->get_total(),
                 'currency' => $order->get_currency(),
+                'items'    => $items,
             ),
             'source' => array('url' => home_url('/')),
         ));

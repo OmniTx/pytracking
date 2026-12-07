@@ -3,8 +3,7 @@
 {% block title %}Sign in · pytracking{% endblock %}
 {% block body %}
 <div class="panel narrow">
-  <h1 style="margin-bottom:.35rem">Sign in</h1>
-  <p class="subtitle" style="margin-bottom:1.1rem">Access your pytracking server-side console.</p>
+  <h1 style="margin-bottom:1rem">Sign in</h1>
   {% if setup_required %}
     <div class="notice notice-warning">
       No accounts exist yet. <a href="{{ url_for('admin.setup') }}">Run the setup wizard</a>.
@@ -19,7 +18,7 @@
     <label for="password">Password</label>
     <input id="password" name="password" type="password"
            autocomplete="current-password" required>
-    <button class="btn" type="submit" style="width:100%;margin-top:1.25rem">Sign in</button>
+    <button class="btn" type="submit">Sign in</button>
   </form>
 </div>
 {% endblock %}

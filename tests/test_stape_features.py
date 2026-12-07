@@ -355,6 +355,29 @@ class StapeAdminScreensTests(unittest.TestCase):
                          hashlib.sha256(b"lovelace").hexdigest())
         self.assertEqual(norm["payload"]["custom_data"]["items"][0]["item_id"], "SKU-1")
 
+    def test_meta_adapter_maps_items_to_contents_and_content_ids(self):
+        from tracker.adapters.meta import MetaAdapter
+
+        mapped = MetaAdapter({"pixel_id": "118", "access_token": "tok"}).map({
+            "row_id": 1,
+            "tenant_id": 1,
+            "event_id": "wc-42",
+            "name": "purchase",
+            "received_at_unix": 1730000000,
+            "payload": {
+                "user_data": {"em": "a" * 64},
+                "custom_data": {
+                    "value": 99.0,
+                    "currency": "USD",
+                    "items": [{"item_id": "SKU-1", "quantity": 2, "price": 49.5}],
+                },
+            },
+        })
+        custom = mapped["data"][0]["custom_data"]
+        self.assertEqual(custom["content_ids"], ["SKU-1"])
+        self.assertEqual(custom["content_type"], "product")
+        self.assertEqual(custom["contents"], [{"id": "SKU-1", "quantity": 2, "item_price": 49.5}])
+
 
 if __name__ == "__main__":
     unittest.main()

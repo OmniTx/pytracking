@@ -3,71 +3,65 @@
 {% block title %}Destinations · pytracking{% endblock %}
 {% block body %}
 <div class="page-head">
-  <div>
-    <h1>Destinations</h1>
-    <p class="subtitle">Server-side endpoints, credentials, and event routing filters.</p>
-  </div>
-</div>
-
-<div class="card-grid">
-  {% for dest in destinations %}
-  <div class="dest-card">
-    <div class="dest-card-head">
-      <div style="display:flex;align-items:center;gap:.45rem">
-        <span class="pill pill-{{ dest.type }}">{{ dest.type }}</span>
-        <strong>{{ dest.name }}</strong>
-      </div>
-      <span class="pill pill-{{ 'active' if dest.active else 'disabled' }}">
-        {{ 'active' if dest.active else 'paused' }}
-      </span>
-    </div>
-
-    <div class="dest-card-meta">
-      {% for key, value in dest.shown.items() %}
-      <div><span class="muted">{{ key }}:</span> <code>{{ value }}</code></div>
-      {% endfor %}
-      {% if dest.type == 'meta' %}
-      <div>
-        {% if dest.shown.get('test_event_code') %}
-          <span class="pill pill-pending">test mode ({{ dest.shown.get('test_event_code') }})</span>
-        {% else %}
-          <span class="muted">live mode (no test code)</span>
-        {% endif %}
-      </div>
-      {% endif %}
-      <div>
-        <span class="muted">credentials:</span>
-        {% if dest.redacted %}
-          {% for key in dest.redacted %}<code>{{ key }}=set</code>{% if not loop.last %} {% endif %}{% endfor %}
-        {% else %}
-          <span class="warn">none set</span>
-        {% endif %}
-      </div>
-    </div>
-
-    <div class="dest-card-actions">
-      <a class="btn btn-ghost btn-sm" href="{{ url_for('admin.destination_form', destination_id=dest.id, tenant=tenant.id if tenant else None) }}">Configure</a>
-      <form method="post" action="{{ url_for('admin.destination_toggle', destination_id=dest.id) }}" class="inline">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        {% if tenant %}<input type="hidden" name="tenant" value="{{ tenant.id }}">{% endif %}
-        <button class="btn btn-ghost btn-sm" type="submit">{{ 'Pause' if dest.active else 'Enable' }}</button>
-      </form>
-      <form method="post" action="{{ url_for('admin.destination_test', destination_id=dest.id) }}" class="inline">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        {% if tenant %}<input type="hidden" name="tenant" value="{{ tenant.id }}">{% endif %}
-        <button class="btn btn-sm" type="submit">Send test event</button>
-      </form>
-    </div>
-  </div>
-  {% else %}
-  <div class="panel" style="grid-column:1 / -1">
-    <p class="empty">No destinations configured yet. Add one below.</p>
-  </div>
-  {% endfor %}
+  <h1>Destinations</h1>
 </div>
 
 <div class="panel">
-  <h2>Add a destination</h2>
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr><th>Provider</th><th>Name</th><th>Configuration</th><th>Credentials</th><th>Status</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for dest in destinations %}
+        <tr>
+          <td><span class="pill">{{ dest.type }}</span></td>
+          <td>{{ dest.name }}</td>
+          <td>
+            {% for key, value in dest.shown.items() %}
+              <code>{{ key }}={{ value }}</code>{% if not loop.last %}<br>{% endif %}
+            {% endfor %}
+            {% if dest.type == 'meta' %}
+              {% if dest.shown %}<br>{% endif %}
+              {% if dest.shown.get('test_event_code') %}
+                <span class="pill pill-pending">test mode</span>
+              {% else %}
+                <span class="muted">live data</span>
+              {% endif %}
+            {% endif %}
+          </td>
+          <td>
+            {% if dest.redacted %}
+              {% for key in dest.redacted %}<code>{{ key }}=set</code>{% if not loop.last %}<br>{% endif %}{% endfor %}
+            {% else %}
+              <span class="warn">none set</span>
+            {% endif %}
+          </td>
+          <td><span class="pill pill-{{ 'active' if dest.active else 'disabled' }}">{{ 'active' if dest.active else 'paused' }}</span></td>
+          <td class="actions">
+            <a class="btn btn-ghost btn-sm" href="{{ url_for('admin.destination_form', destination_id=dest.id, tenant=tenant.id if tenant else None) }}">Configure</a>
+            <form method="post" action="{{ url_for('admin.destination_toggle', destination_id=dest.id) }}" class="inline">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              {% if tenant %}<input type="hidden" name="tenant" value="{{ tenant.id }}">{% endif %}
+              <button class="btn btn-ghost btn-sm" type="submit">{{ 'Pause' if dest.active else 'Enable' }}</button>
+            </form>
+            <form method="post" action="{{ url_for('admin.destination_test', destination_id=dest.id) }}" class="inline">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              {% if tenant %}<input type="hidden" name="tenant" value="{{ tenant.id }}">{% endif %}
+              <button class="btn btn-sm" type="submit">Send test event</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="empty">No destinations configured.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="panel" style="max-width:44rem">
+  <h2>Add destination</h2>
   <form method="post" action="{{ url_for('admin.destination_new') }}" class="stack" id="add-dest-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     {% if tenant %}
@@ -79,18 +73,13 @@
       </select>
     {% endif %}
 
-    <div class="grid-2">
-      <div class="stack" style="display:flex;flex-direction:column">
-        <label for="type">Provider</label>
-        <select id="type" name="type">
-          {% for name in adapter_types %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
-        </select>
-      </div>
-      <div class="stack" style="display:flex;flex-direction:column">
-        <label for="name">Label</label>
-        <input id="name" name="name" value="live" required>
-      </div>
-    </div>
+    <label for="type">Provider</label>
+    <select id="type" name="type">
+      {% for name in adapter_types %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
+    </select>
+
+    <label for="name">Name</label>
+    <input id="name" name="name" value="live" required>
 
     {% for dtype, fields in dest_fields.items() %}
     <div class="field-group {% if not loop.first %}hidden{% endif %}" data-provider-fields="{{ dtype }}">

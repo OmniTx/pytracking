@@ -68,6 +68,26 @@ class MetaAdapter(Adapter):
             if derived:
                 forwarded["fbc"] = derived
 
+        custom = dict(custom_data(event))
+        if isinstance(custom.get("items"), list) and custom["items"] and "contents" not in custom:
+            contents = []
+            ids = []
+            for item in custom["items"]:
+                if not isinstance(item, dict):
+                    continue
+                cid = str(item.get("item_id") or item.get("id") or "")
+                if not cid:
+                    continue
+                ids.append(cid)
+                entry = {"id": cid, "quantity": int(item.get("quantity") or 1)}
+                if item.get("price") is not None:
+                    entry["item_price"] = item["price"]
+                contents.append(entry)
+            if contents:
+                custom["contents"] = contents
+                custom.setdefault("content_ids", ids)
+                custom.setdefault("content_type", "product")
+
         payload = {
             "data": [
                 {
@@ -78,7 +98,7 @@ class MetaAdapter(Adapter):
                     "event_time": event_time(event),
                     "action_source": "website",
                     "user_data": forwarded,
-                    "custom_data": custom_data(event),
+                    "custom_data": custom,
                 }
             ],
             # In the body rather than the query string, so it stays out of URLs.

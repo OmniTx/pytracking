@@ -3,10 +3,7 @@
 {% block title %}Deliveries · pytracking{% endblock %}
 {% block body %}
 <div class="page-head">
-  <div>
-    <h1>Deliveries (Hits &amp; Misses)</h1>
-    <p class="subtitle">Outbound delivery log per destination, processed by cron every minute.</p>
-  </div>
+  <h1>Deliveries</h1>
   {% if counts.get('dead', 0) > 0 %}
   <form method="post" action="{{ url_for('admin.delivery_requeue_all') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

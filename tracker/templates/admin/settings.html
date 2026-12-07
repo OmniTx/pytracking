@@ -3,10 +3,7 @@
 {% block title %}Sources & SDK · pytracking{% endblock %}
 {% block body %}
 <div class="page-head">
-  <div>
-    <h1>Sources &amp; SDK</h1>
-    <p class="subtitle">{{ tenant.name }} · <code>{{ tenant.slug }}</code> — keys, WooCommerce + GTM integration, CORS origins, and first-party loader.</p>
-  </div>
+  <h1>Sources &amp; SDK <span class="muted" style="font-size:14px;font-weight:400">· {{ tenant.name }} (<code>{{ tenant.slug }}</code>)</span></h1>
 </div>
 
 {% if new_key %}
