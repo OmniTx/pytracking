@@ -1,17 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Generate the two secrets the admin UI needs.
+"""Generate the secrets pytracking requires.
 
-Run from the hosting panel's "Execute python script" box, which takes a path::
+Run directly or from a hosting panel's "Execute python script" box::
 
-    /home/<user>/repositories/pytracking/genkeys.py
+    python genkeys.py
 
-Prints the values once so they can be pasted into the Python panel's
-Environment variables section. Nothing is written to disk and nothing is sent
-anywhere.
+Prints the values once so they can be copied into ``.env`` or your hosting
+panel's Environment variables section. Nothing is written to disk and nothing is
+sent anywhere.
 
-Uses only the standard library, deliberately: a Fernet key is urlsafe-base64
-of 32 random bytes, which is exactly what ``Fernet.generate_key()`` produces,
-so this works before ``cryptography`` is installed.
+Uses only the standard library so it works before dependencies are installed.
 """
 
 import base64
@@ -32,11 +30,16 @@ def show(name, value, note):
 
 def main():
     print("=" * WIDTH)
-    print("pytracking - admin secrets")
+    print("pytracking - secret generator")
     print("=" * WIDTH)
-    print("Copy each value into cPanel > Setup Python App > Environment variables")
-    print("as a NEW variable, then click Update and restart the app.")
-    print("These are shown once; this script stores nothing.")
+    print("Copy each value into .env or your hosting panel's Environment variables,")
+    print("then update and restart the app. Shown once; nothing is saved.")
+
+    show(
+        "PYTRACKING_IP_SALT",
+        secrets.token_hex(32),
+        "HMAC salt for client-IP hashing. Keep secret and consistent.",
+    )
 
     show(
         "PYTRACKING_SESSION_SECRET",
@@ -54,9 +57,8 @@ def main():
 
     print()
     print("=" * WIDTH)
-    print("Both variables must exist BEFORE /admin is used.")
-    print("After adding them: Update, then Restart in the Python panel.")
-    print("Check https://<your-domain>/ - the Admin row should say 'registered'.")
+    print("Set these variables before starting the app or opening /admin.")
+    print("Check https://<your-domain>/ - all variables should show 'set'.")
     print("=" * WIDTH)
 
 

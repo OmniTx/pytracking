@@ -1,20 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
-"""End-to-end acceptance over the public HTTPS URL.
+"""End-to-end acceptance check over HTTP/HTTPS.
 
-Run from the hosting panel's "Execute python script" box, which accepts only a
-path::
+Run directly or from a hosting panel's "Execute python script" box::
 
-    /home/herbswor/repositories/pytracking/acceptance.py
+    PYTRACKING_BASE_URL=https://track.example.com python acceptance.py
 
-Unlike smoke.py (which drives Flask's test client in-process), this sends real
-HTTP requests to the deployed site, so it exercises Passenger, LiteSpeed, the
-proxies, and the real MySQL in one go. That combination is what missed the
-missing-Content-Length bug: the test client does not enforce it.
+Unlike unit tests (which drive Flask's test client in-process), this sends real
+HTTP requests to the deployed site, so it exercises Passenger/WSGI, proxies,
+and MySQL together.
 
-It creates a throwaway tenant, key and origin in MySQL, posts a real event over
-HTTPS, verifies the row landed, then removes everything again.
+It creates a throwaway tenant, key and origin in MySQL, posts real events,
+verifies the rows landed, then cleans up.
 
-Set PYTRACKING_BASE_URL to override the default URL.
+Defaults to ``http://127.0.0.1:5000`` if ``PYTRACKING_BASE_URL`` is unset.
 Secrets are never printed.
 """
 
@@ -29,7 +27,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
-BASE_URL = os.environ.get("PYTRACKING_BASE_URL", "https://my.herbsworld.net").rstrip("/")
+from tracker.env import load_env  # noqa: E402
+
+load_env()
+
+BASE_URL = os.environ.get("PYTRACKING_BASE_URL", "http://127.0.0.1:5000").rstrip("/")
 SLUG = "acceptance-wire-test"
 
 results = []
@@ -164,7 +166,7 @@ def main():
         tenant_id = create_fixture(connection, write_key, origin)
         print("\nfixture tenant id {0}, origin {1}\n".format(tenant_id, origin))
 
-        # --- Phase 2: CORS preflight -------------------------------------
+        # --- CORS preflight ---------------------------------------------
         status, headers, body = request(
             "OPTIONS", "/api/v2/ev",
             headers={"Origin": origin,
@@ -189,7 +191,7 @@ def main():
                "status={0} ACAO={1!r}".format(
                    status, headers.get("Access-Control-Allow-Origin")))
 
-        # --- Phase 2: beacon-shaped body (text/plain) ---------------------
+        # --- Beacon-shaped body (text/plain) -----------------------------
         import hashlib
 
         email = "Buyer@Example.COM "
@@ -247,7 +249,7 @@ def main():
         else:
             record("beacon-shaped event readable", False, "row not found")
 
-        # --- Phase 1: original wire checks --------------------------------
+        # --- Core ingest & dedupe checks ---------------------------------
         status, headers, body = request(
             "POST", "/api/v2/ev",
             body=json.dumps({

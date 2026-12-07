@@ -13,13 +13,19 @@ same event) without exposing the full digest.
 HASH_PREFIX = 10
 
 #: Payload keys whose values are shortened to a prefix.
-HASH_KEYS = ("em", "ph", "external_id", "fbp", "fbc", "client_ip_hash")
+HASH_KEYS = ("em", "ph", "fn", "ln", "external_id", "fbp", "fbc", "client_ip_hash")
 
 #: Payload keys that are dropped entirely rather than shown.
-SECRET_KEYS = ("access_token", "api_secret", "token", "secret", "wk", "password")
+SECRET_KEYS = (
+    "access_token", "api_secret", "token", "secret", "wk", "password",
+    "private_key", "client_secret", "refresh_token", "developer_token",
+)
 
 #: Config keys whose values are never rendered, only reported as set.
-CREDENTIAL_KEYS = ("access_token", "api_secret", "token", "secret")
+CREDENTIAL_KEYS = (
+    "access_token", "api_secret", "token", "secret",
+    "private_key", "client_secret", "refresh_token", "developer_token",
+)
 
 
 def mask_hash(value):
@@ -59,25 +65,33 @@ def mask_config(config, credential_keys=CREDENTIAL_KEYS):
     return shown, redacted
 
 
+def _mask_value(value):
+    if isinstance(value, dict):
+        return _mask_dict(value)
+    if isinstance(value, list):
+        return [_mask_value(item) for item in value]
+    return value
+
+
+def _mask_dict(mapping):
+    result = {}
+    for key, value in mapping.items():
+        if key in SECRET_KEYS:
+            continue
+        if key in HASH_KEYS and not isinstance(value, (dict, list)):
+            result[key] = mask_hash(value)
+        elif key in ("email", "phone") and isinstance(value, str) and len(value) == 64:
+            result[key] = mask_hash(value)
+        else:
+            result[key] = _mask_value(value)
+    return result
+
+
 def mask_payload(payload):
     """Return a payload safe to render: hashes shortened, secrets removed."""
     if not isinstance(payload, dict):
         return {}
-    result = {}
-    user_data = payload.get("user_data")
-    for key, value in payload.items():
-        if key in SECRET_KEYS:
-            continue
-        if key == "user_data" and isinstance(user_data, dict):
-            result[key] = {
-                inner_key: (mask_hash(inner_value)
-                            if inner_key in HASH_KEYS else inner_value)
-                for inner_key, inner_value in user_data.items()
-                if inner_key not in SECRET_KEYS
-            }
-            continue
-        result[key] = value
-    return result
+    return _mask_dict(payload)
 
 
 def mask_user_agent(value, limit=60):

@@ -1,195 +1,168 @@
 # Installing on cPanel
 
-A first-time install, start to finish, on shared cPanel with Passenger. It
-assumes no terminal: everything below is a panel button except where noted.
+Step-by-step installation on shared cPanel hosting with Passenger. No terminal
+is required: everything below uses cPanel panel screens.
 
-If you already have the receiver deployed, skip to [Upgrading](#upgrading).
+For local, VPS, or CLI-based installations, see [`README.md`](README.md) and
+run `python install.py`.
 
-## What you need
+## Prerequisites
 
-- a cPanel account with **Setup Python App** and **Git Version Control**
-- a MySQL database and user
-- a domain or subdomain you can point at the app
-- about 30 minutes
+- A cPanel account with **Setup Python App** and **Git Version Control**
+- A MySQL database and user
+- A domain or subdomain pointed at the app
 
 ## 1. Create the database
 
-cPanel → **MySQL Databases**:
+cPanel -> **MySQL Databases**:
 
-1. Create a database, e.g. `herbswor_tracking`.
+1. Create a database, e.g. `youruser_tracking`.
 2. Create a user with a long random password.
 3. Add the user to the database with **All Privileges**.
 
-Note the three values exactly as cPanel spells them — it prefixes and
-truncates names, which catches people out. `DB_USER` will look something like
-`herbswor_tracking_du`.
+Note the three values exactly as cPanel displays them (cPanel prefixes and
+truncates database and user names).
 
 ## 2. Create the Python application
 
-cPanel → **Setup Python App** → **Create Application**:
+cPanel -> **Setup Python App** -> **Create Application**:
 
 | Field | Value |
 | --- | --- |
-| Python version | 3.11 or newer (3.13 recommended) |
+| Python version | 3.11 or newer (3.12/3.13 recommended) |
 | Application root | `repositories/pytracking` |
-| Application URL | your domain or subdomain |
+| Application URL | Your domain or subdomain |
 | Application startup file | `passenger_wsgi.py` |
 | Application Entry point | `application` |
 
-Click **Create**. cPanel writes a `.htaccess` in the document root and makes a
-virtualenv.
+Click **Create**. cPanel writes a `.htaccess` in the domain document root and
+creates a virtualenv.
 
-> **The Application root is the checkout, and the document root is separate.**
-> That is fine, but it means the document root needs a small bootstrap file —
-> step 6 — and that cPanel's **Run Pip Install** button reads
-> `requirements.txt` from the *document root*, where it does not exist. That
-> button will report success while installing nothing. Use `install_deps.py`
-> instead.
+> **Important:** If your **Application root** is separate from the domain
+> document root, cPanel's **Run Pip Install** button reads `requirements.txt`
+> from the document root instead of the checkout and installs nothing. Use
+> `install_deps.py` in step 5 instead.
 
-## 3. Get the code
+## 3. Clone the repository
 
-cPanel → **Git Version Control** → **Create**:
+cPanel -> **Git Version Control** -> **Create**:
 
 - Clone URL: `https://github.com/OmniTx/pytracking.git`
 - Repository path: `repositories/pytracking`
 
-**Update from Remote** pulls later changes.
+Use **Update from Remote** whenever pulling future updates.
 
-## 4. Set the environment variables
+## 4. Generate secrets and set environment variables
 
-Still in **Setup Python App**, scroll to **Environment variables**. Add each of
-these, then click **Update** — adding a variable without Update does nothing:
+In **Setup Python App**, use **Execute python script** to run:
+
+```
+repositories/pytracking/genkeys.py
+```
+
+It prints `PYTRACKING_IP_SALT`, `PYTRACKING_SESSION_SECRET`, and
+`PYTRACKING_SECRET_KEY` once. **Back up `PYTRACKING_SECRET_KEY`**: without it,
+stored provider credentials cannot be decrypted.
+
+Scroll to **Environment variables**, add each variable below, and click
+**Update**:
 
 | Name | Value |
 | --- | --- |
 | `DB_HOST` | `localhost` |
-| `DB_NAME` | from step 1 |
-| `DB_USER` | from step 1 |
-| `DB_PASSWORD` | from step 1 |
-| `PYTRACKING_IP_SALT` | generate in step 5 |
-| `PYTRACKING_SESSION_SECRET` | generate in step 5 |
-| `PYTRACKING_SECRET_KEY` | generate in step 5 |
-| `PYTRACKING_RETENTION_DAYS` | optional, default `90` |
+| `DB_NAME` | From step 1 |
+| `DB_USER` | From step 1 |
+| `DB_PASSWORD` | From step 1 |
+| `PYTRACKING_IP_SALT` | Generated above |
+| `PYTRACKING_SESSION_SECRET` | Generated above |
+| `PYTRACKING_SECRET_KEY` | Generated above |
+| `PYTRACKING_RETENTION_DAYS` | Optional, default `90` |
 
-To generate the three secrets, use the panel's **Execute python script** box
-with the path `repositories/pytracking/genkeys.py` and **Run Script**. It
-prints them once. **Back up `PYTRACKING_SECRET_KEY`**: without it, stored
-provider credentials cannot be decrypted.
+## 5. Install dependencies
 
-## 5. Install the dependencies
-
-**Execute python script** → `repositories/pytracking/install_deps.py` →
+**Execute python script** -> `repositories/pytracking/install_deps.py` ->
 **Run Script**.
 
-Expect a table ending in `argon2 ok` and `cryptography ok`. If anything still
-says MISSING, the venv is not writable — check the interpreter path it prints.
+Expect a summary ending with `flask ok`, `pymysql ok`, `argon2 ok`, and
+`cryptography ok`.
 
-## 6. Put the bootstrap in the document root
+## 6. Document-root bootstrap (if docroot != checkout)
 
-The document root (where the `.htaccess` cPanel created lives) needs one file.
-Copy `deploy/passenger_wsgi.py` from the repository into it, named
-`passenger_wsgi.py`.
+If cPanel points `PassengerAppRoot` at your domain document root rather than
+`repositories/pytracking`, copy `deploy/passenger_wsgi.py` into that document
+root as `passenger_wsgi.py`. It loads the real `passenger_wsgi.py` from
+`~/repositories/pytracking` (override with `PYTRACKING_APP_DIR` if your
+checkout is elsewhere). Keep only `.htaccess` and this bootstrap in the docroot
+so there is never a stale duplicate copy of the code.
 
-It loads the real module from the checkout by absolute path. If your checkout is
-not `~/repositories/pytracking`, set `PYTRACKING_APP_DIR` to its location.
+## 7. Create the database schema
 
-## 7. Create the schema
-
-**Execute python script** → `repositories/pytracking/db/run_migration.py` →
+**Execute python script** -> `repositories/pytracking/db/run_migration.py` ->
 **Run Script**.
 
-Four `MIGRATION OK` lines. Every migration is idempotent, so this is safe to
-re-run and safe to run after pulling an update.
+Expect `MIGRATION OK` for each SQL file. Migrations are idempotent and safe to
+re-run.
 
-## 8. Check it came up
+## 8. Verify startup
 
-Open `https://your-domain/`. The landing page reports:
-
-```
-Build marker   pytracking-phase5
-Python         3.13.x
-Executing file /home/you/repositories/pytracking/passenger_wsgi.py
-Admin          registered (20 routes)
-```
-
-If **Admin** says `FAILED TO LOAD`, the message names the missing import — most
-often a dependency from step 5.
+Open `https://your-domain/`. The status page reports the Python version,
+executing file path, `Admin: registered`, and `set` for every required
+environment variable.
 
 ## 9. First sign-in
 
-Open `https://your-domain/admin`. With no accounts it shows a setup wizard:
-your email, a password, and the tenant to create.
+Open `https://your-domain/admin`. On a fresh database it shows the setup wizard
+for your super-admin email/password, first tenant, write key, and allowed origin.
+If a tenant with that slug already exists, the wizard attaches your admin user
+to it.
 
-If the tenant slug already exists — which it does when the receiver was
-deployed first — the wizard attaches the new admin to that tenant instead of
-making a second one, and says so.
+## 10. Schedule cron jobs
 
-## 10. Cron
+cPanel -> **Cron Jobs**, add:
 
-cPanel → **Cron Jobs**, two entries, both **once per minute**:
+- Forwarder (**once per minute**):
+  ```
+  /home/<user>/virtualenv/repositories/pytracking/<ver>/bin/python /home/<user>/repositories/pytracking/forwarder.py >> /home/<user>/repositories/pytracking/forwarder.log 2>&1
+  ```
+- Retention purge (**once per day**, e.g. 03:00):
+  ```
+  /home/<user>/virtualenv/repositories/pytracking/<ver>/bin/python /home/<user>/repositories/pytracking/purge.py >> /home/<user>/repositories/pytracking/purge.log 2>&1
+  ```
 
-```
-/home/<user>/virtualenv/repositories/pytracking/<ver>/bin/python /home/<user>/repositories/pytracking/forwarder.py >> /home/<user>/repositories/pytracking/forwarder.log 2>&1
-```
-
-```
-/home/<user>/virtualenv/repositories/pytracking/<ver>/bin/python /home/<user>/repositories/pytracking/purge.py >> /home/<user>/repositories/pytracking/purge.log 2>&1
-```
-
-Replace `<ver>` with the Python version directory cPanel created. Redirect to a
-file rather than `/dev/null` until you trust it: a forwarder failure is
-otherwise invisible.
-
-## 11. Confirm the pipeline
-
-From the admin, add a destination with its credentials, then **Send test
-event**. Meta and GA4 answer 200/204 respectively.
-
-For a real end-to-end check, run `acceptance.py` from the panel — it creates its
-own tenant, posts over HTTPS, verifies the row, and cleans up.
+Replace `<user>` and `<ver>` with the paths shown by `install_deps.py` or
+`diagnose.py`.
 
 ## Upgrading
 
-1. **Git Version Control → Update from Remote.**
-2. **Execute python script** → `install_deps.py` (dependencies may have changed).
-3. **Execute python script** → `db/run_migration.py`.
-4. **Restart** the app in Setup Python App.
-5. Reload `/` and confirm the build marker and `Admin: registered`.
+1. **Git Version Control -> Update from Remote**.
+2. **Execute python script** -> `repositories/pytracking/install_deps.py`.
+3. **Execute python script** -> `repositories/pytracking/db/run_migration.py`.
+4. **Restart** the app in **Setup Python App**.
 
-> **Never press Save in Setup Python App after installation.** Saving rewrites
-> `passenger_wsgi.py` with a self-recursive stub
-> (`imp.load_source('wsgi', 'passenger_wsgi.py')`) that fails with
-> `RecursionError`. If you must save, re-copy `deploy/passenger_wsgi.py` into
-> the document root afterwards and restart.
+> **Never press Save in Setup Python App after installation.** Saving overwrites
+> the docroot `passenger_wsgi.py` with a self-recursive cPanel stub that fails
+> with `RecursionError`. If you must save, re-copy `deploy/passenger_wsgi.py`
+> into the document root and restart.
 
 ## Backups
 
-Back up these together, on the same schedule:
+Back up these together on the same schedule:
 
-- the MySQL database (`mysqldump` or cPanel → Backup),
-- `PYTRACKING_SECRET_KEY`,
-- `PYTRACKING_SESSION_SECRET`.
+- The MySQL database (`mysqldump` or cPanel -> Backup)
+- `PYTRACKING_SECRET_KEY`
+- `PYTRACKING_SESSION_SECRET`
 
-A database backup without the key restores event history but not destination
-credentials: those rows cannot be decrypted, and every token must be re-entered
-with each provider. Test a restore once — an untested backup is a guess.
+A database backup without `PYTRACKING_SECRET_KEY` restores event history but
+cannot decrypt stored destination credentials.
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| Landing page is a directory listing | `.htaccess` missing in the document root | create the app in the panel (step 2), or restore `.htaccess` |
-| `500` with no detail | an exception in the app | set `PYTRACKING_DEBUG=1`, reload, read the traceback |
-| `Admin: FAILED TO LOAD` | a dependency is missing from the venv | run `install_deps.py` |
-| `ModuleNotFoundError: No module named 'argon2'` right after a successful Pip Install | the button read the document root, not the checkout | use `install_deps.py` |
-| Receiver returns 204 but no events appear | origin not allowlisted, or key wrong | check `tenant_origins`; both failures are deliberately silent |
-| Deliveries stuck in `pending` | cron not running | check the cron entry and `forwarder.log` |
-| `Invalid OAuth access token` | provider token wrong or expired | update the destination credential |
-| Events appear in Test Events, not live | `test_event_code` still set | clear it on the destination and save |
-
-## Where to read more
-
-- `README.md` — what the system does, API shape
-- `DEPLOY.md` — the live layout on this host, and why it is shaped that way
-- `DECISIONS.md` — every judgement call, with reasons
-- `SECURITY.md` — what is protected, and the hardening checklist
+| Directory listing at `/` | `.htaccess` missing in docroot | Re-check step 2 or restore `.htaccess` |
+| `500` with no detail | App exception | Set `PYTRACKING_DEBUG=1`, reload, inspect `pytracking-debug.log` |
+| `Admin: FAILED TO LOAD` | Missing dependency in venv | Run `install_deps.py` |
+| `No module named 'argon2'` after Pip Install | Panel read docroot instead of checkout | Run `install_deps.py` |
+| Receiver returns `204` but no events stored | Origin not allowlisted or bad write key | Check `tenant_origins` in Admin -> Settings |
+| Deliveries stuck in `pending` | Cron not running | Check cron path and `forwarder.log` |
+| Events appear in Test Events, not live | `test_event_code` still set | Clear `test_event_code` on the destination |

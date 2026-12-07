@@ -27,14 +27,14 @@
 </head>
 <body>
 <h1>pytracking test page</h1>
-<p class="muted">Phase 2 SDK. Origin of this page: <code id="selfOrigin">?</code></p>
+<p class="muted">Browser SDK test page. Origin of this page: <code id="selfOrigin">?</code></p>
 
 <fieldset>
   <legend>Receiver</legend>
   <label for="url">Endpoint URL</label>
-  <input id="url" value="https://my.herbsworld.net/api/v2/ev">
+  <input id="url" placeholder="https://track.example.com/api/v2/ev">
   <label for="sdk">SDK URL</label>
-  <input id="sdk" value="https://my.herbsworld.net/static/pytracking.js">
+  <input id="sdk" placeholder="https://track.example.com/static/pytracking.js">
   <label for="wk">Write key (test tenant only)</label>
   <input id="wk" placeholder="wk_..." autocomplete="off">
   <p class="muted">This page never stores the key. Pass <code>?wk=...</code>
@@ -71,8 +71,10 @@
     var lastEventId = null;
 
     document.getElementById("selfOrigin").textContent = location.origin;
+    var defaultOrigin = location.protocol.indexOf("http") === 0 ? location.origin : "";
+    document.getElementById("url").value = params.get("url") || (defaultOrigin ? defaultOrigin + "/api/v2/ev" : "");
+    document.getElementById("sdk").value = params.get("sdk") || (defaultOrigin ? defaultOrigin + "/static/pytracking.js" : "");
     if (params.get("wk")) document.getElementById("wk").value = params.get("wk");
-    if (params.get("url")) document.getElementById("url").value = params.get("url");
 
     function log() {
       var line = Array.prototype.join.call(arguments, " ");

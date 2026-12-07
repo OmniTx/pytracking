@@ -30,6 +30,13 @@ import sys
 import pymysql
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(SCRIPT_DIR)
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+
+from tracker.env import load_env  # noqa: E402
+
+load_env()
 MIGRATIONS_DIR = os.path.join(SCRIPT_DIR, "migrations")
 
 

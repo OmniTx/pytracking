@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for the zero-dependency .env loader and cross-platform installer."""
+
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from cryptography.fernet import Fernet
+
+import install
+from tracker import env as tracker_env
+
+
+class EnvLoaderTests(unittest.TestCase):
+    def test_loads_values_quotes_and_skips_comments(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env_file = os.path.join(tmpdir, ".env")
+            with open(env_file, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "# comment\n"
+                    "\n"
+                    "DB_HOST=127.0.0.1\n"
+                    "export DB_NAME='tracking_db'\n"
+                    'DB_USER="user name"\n'
+                    "PYTRACKING_RETENTION_DAYS=30 # inline comment\n"
+                )
+            with patch.dict(os.environ, {}, clear=True):
+                loaded = tracker_env.load_env(env_file)
+                self.assertEqual(loaded, 4)
+                self.assertEqual(os.environ["DB_HOST"], "127.0.0.1")
+                self.assertEqual(os.environ["DB_NAME"], "tracking_db")
+                self.assertEqual(os.environ["DB_USER"], "user name")
+                self.assertEqual(os.environ["PYTRACKING_RETENTION_DAYS"], "30")
+
+    def test_existing_environment_variable_wins(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env_file = os.path.join(tmpdir, ".env")
+            with open(env_file, "w", encoding="utf-8") as handle:
+                handle.write("DB_HOST=from-file\nDB_NAME=from-file\n")
+            with patch.dict(os.environ, {"DB_HOST": "from-env"}, clear=True):
+                loaded = tracker_env.load_env(env_file)
+                self.assertEqual(loaded, 1)
+                self.assertEqual(os.environ["DB_HOST"], "from-env")
+                self.assertEqual(os.environ["DB_NAME"], "from-file")
+
+    def test_missing_file_returns_zero(self):
+        self.assertEqual(tracker_env.load_env("/nonexistent/path/.env"), 0)
+
+
+class InstallerTests(unittest.TestCase):
+    def test_configure_env_generates_valid_secrets(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env_path = os.path.join(tmpdir, ".env")
+            args = install.parse_args([
+                "--yes", "--skip-deps", "--skip-migrate",
+                "--db-host", "db.local",
+                "--db-name", "mydb",
+                "--db-user", "myuser",
+                "--db-password", "s3cr3t",
+            ])
+            with patch.object(install, "ENV_PATH", env_path):
+                has_pw = install.configure_env(args, interactive=False)
+            self.assertTrue(has_pw)
+            parsed = install._read_env_file(env_path)
+            self.assertEqual(parsed["DB_HOST"], "db.local")
+            self.assertEqual(parsed["DB_NAME"], "mydb")
+            self.assertEqual(parsed["DB_USER"], "myuser")
+            self.assertEqual(parsed["DB_PASSWORD"], "s3cr3t")
+            self.assertEqual(len(parsed["PYTRACKING_IP_SALT"]), 64)
+            self.assertGreaterEqual(len(parsed["PYTRACKING_SESSION_SECRET"]), 32)
+            # Validate generated secret key is a real Fernet key.
+            Fernet(parsed["PYTRACKING_SECRET_KEY"].encode("utf-8"))
+
+    def test_configure_env_preserves_existing_secrets(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env_path = os.path.join(tmpdir, ".env")
+            existing_fernet = Fernet.generate_key().decode("ascii")
+            with open(env_path, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "DB_HOST=localhost\n"
+                    "DB_NAME=pytracking\n"
+                    "DB_USER=pytracking_user\n"
+                    "DB_PASSWORD=keep-pw\n"
+                    "PYTRACKING_IP_SALT=keep-salt\n"
+                    "PYTRACKING_SESSION_SECRET=" + ("s" * 40) + "\n"
+                    "PYTRACKING_SECRET_KEY=" + existing_fernet + "\n"
+                )
+            args = install.parse_args(["--yes", "--skip-deps", "--skip-migrate"])
+            with patch.object(install, "ENV_PATH", env_path):
+                has_pw = install.configure_env(args, interactive=False)
+            self.assertTrue(has_pw)
+            parsed = install._read_env_file(env_path)
+            self.assertEqual(parsed["DB_PASSWORD"], "keep-pw")
+            self.assertEqual(parsed["PYTRACKING_IP_SALT"], "keep-salt")
+            self.assertEqual(parsed["PYTRACKING_SESSION_SECRET"], "s" * 40)
+            self.assertEqual(parsed["PYTRACKING_SECRET_KEY"], existing_fernet)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -7,7 +7,7 @@ Run from cron, like the forwarder. Takes a path only, so the hosting panel's
     /home/<user>/repositories/pytracking/purge.py
 
 Deletes one batch and says whether more remains; run again to drain a large
-table (decision D33).
+table.
 
 Environment::
 
@@ -22,12 +22,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
+from tracker.env import load_env  # noqa: E402
 from tracker.retention import (  # noqa: E402
     DEFAULT_BATCH,
     Purge,
     retention_days,
 )
 from tracker.store import MySQLStore  # noqa: E402
+
+load_env()
 
 
 def parse_args(argv=None):

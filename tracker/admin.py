@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Admin blueprint: sessions, guards, and the screens.
 
-Mounted at ``/admin`` on the same app as the receiver (decision D27). It is
-built as a blueprint with its own connection-per-request so the public
-receiver keeps its current shape and cost.
+Mounted at ``/admin`` on the same app as the receiver. It is built as a
+blueprint with its own connection-per-request so the public receiver keeps its
+current shape and cost.
 
 Safety rules enforced here, not in templates:
 
@@ -351,7 +351,7 @@ def setup():
 
 def _create_admin(stores, form, password, existing_tenant):
     """Create the first admin, attaching to an existing tenant when the slug
-    is already taken (decision D28)."""
+    is already taken."""
     import secrets
 
     connection = stores.connection
@@ -475,14 +475,52 @@ def overview():
     tenant_id = _tenant_arg(user)
     tenants = stores.tenants.list_tenants() if is_super(user) else [
         t for t in stores.tenants.list_tenants() if t["id"] == tenant_id]
+    delivery_counts = stores.tenants.delivery_counts(tenant_id)
+    delivered = delivery_counts.get("delivered", 0)
+    dead = delivery_counts.get("dead", 0)
+    attempted = delivered + dead
+    success_rate = round(delivered * 100 / attempted) if attempted else 100
+
+    recent = stores.tenants.list_events(tenant_id, limit=8)
+    emq_fn = getattr(stores.tenants, "match_quality_stats", None)
+    if emq_fn is not None:
+        emq = emq_fn(tenant_id, limit=200)
+    else:
+        emq = _emq_from_events(recent)
+
+    profiles_fn = getattr(stores.tenants, "count_visitor_profiles", None)
+    visitor_profiles = profiles_fn(tenant_id) if profiles_fn is not None else 0
+
     stats = {
         "events": stores.tenants.count_events(tenant_id),
-        "deliveries": stores.tenants.delivery_counts(tenant_id),
+        "deliveries": delivery_counts,
+        "success_rate": success_rate,
+        "visitor_profiles": visitor_profiles,
     }
-    recent = stores.tenants.list_events(tenant_id, limit=8)
     return render_template("admin/overview.html", tenants=tenants,
                            tenant=_tenant_record(tenant_id), stats=stats,
-                           recent=recent)
+                           emq=emq, recent=recent)
+
+
+def _emq_from_events(rows):
+    total = len(rows)
+    counts = {"em": 0, "ph": 0, "ua": 0, "fbp_fbc": 0, "client_id": 0, "geo": 0}
+    for row in rows:
+        ud = row.get("user_data") if isinstance(row.get("user_data"), dict) else {}
+        if ud.get("em"):
+            counts["em"] += 1
+        if ud.get("ph"):
+            counts["ph"] += 1
+        if row.get("user_agent") or ud.get("client_user_agent"):
+            counts["ua"] += 1
+        if ud.get("fbp") or ud.get("fbc") or ud.get("fbclid"):
+            counts["fbp_fbc"] += 1
+        if ud.get("client_id"):
+            counts["client_id"] += 1
+        if ud.get("country") or ud.get("ct"):
+            counts["geo"] += 1
+    pct = {k: (round(v * 100 / total) if total else 0) for k, v in counts.items()}
+    return {"total": total, "counts": counts, "pct": pct}
 
 
 PAGE_SIZE = 25
@@ -495,20 +533,39 @@ def events():
     user = current_user()
     tenant_id = _tenant_arg(user)
     name = request.args.get("name") or None
+    query = (request.args.get("q") or "").strip() or None
     page = max(1, request.args.get("page", 1, type=int))
     total = stores.tenants.count_events(tenant_id)
-    rows = stores.tenants.list_events(tenant_id, limit=PAGE_SIZE,
-                                      offset=(page - 1) * PAGE_SIZE, name=name)
+    search_fn = getattr(stores.tenants, "search_events", None)
+    if query and search_fn is not None:
+        rows = search_fn(tenant_id, limit=PAGE_SIZE,
+                         offset=(page - 1) * PAGE_SIZE, name=name, query=query)
+    else:
+        rows = stores.tenants.list_events(tenant_id, limit=PAGE_SIZE,
+                                          offset=(page - 1) * PAGE_SIZE, name=name)
+        if query:
+            q_low = query.lower()
+            rows = [
+                r for r in rows
+                if q_low in (r.get("event_id") or "").lower()
+                or q_low in (r.get("source_origin") or "").lower()
+            ]
     # Mask here rather than in the template, so the rule lives in one module.
+    summary_fn = getattr(stores.tenants, "delivery_summary_by_event", None)
+    deliv_summary = {}
+    if summary_fn is not None and rows:
+        deliv_summary = summary_fn([r["id"] for r in rows], tenant_id)
     for row in rows:
-        row["email_hash"] = masking.mask_hash(
-            (row.get("user_data") or {}).get("em"))
+        ud = row.get("user_data") or {}
+        row["email_hash"] = masking.mask_hash(ud.get("em"))
+        row["has_client_id"] = bool(ud.get("client_id"))
         row["consent"] = row.get("consent_state")
+        row["delivery_summary"] = deliv_summary.get(row["id"], {})
     pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
     return render_template("admin/events.html", events=rows, total=total,
                            page=page, pages=pages,
                            names=stores.tenants.event_names(tenant_id),
-                           selected_name=name,
+                           selected_name=name, query=query or "",
                            tenant=_tenant_record(tenant_id))
 
 
@@ -522,17 +579,89 @@ def event_detail(event_id):
     if event is None:
         flash("That event does not exist for this tenant.", "warning")
         return redirect(url_for("admin.events"))
-    safe_payload = masking.mask_payload(event.get("payload") or {})
+    raw_payload = event.get("payload") or {}
+    ud = raw_payload.get("user_data") if isinstance(raw_payload.get("user_data"), dict) else {}
+    match_keys = [
+        ("Email", bool(ud.get("em"))),
+        ("Phone", bool(ud.get("ph"))),
+        ("User Agent", bool(event.get("user_agent") or ud.get("client_user_agent"))),
+        ("fbp / fbc", bool(ud.get("fbp") or ud.get("fbc") or ud.get("fbclid"))),
+        ("_pt_id", bool(ud.get("client_id"))),
+        ("Geo", bool(ud.get("country") or ud.get("ct"))),
+    ]
+    safe_payload = masking.mask_payload(raw_payload)
     import json as _json
 
-    deliveries = [d for d in stores.tenants.list_deliveries(tenant_id, limit=200)
-                  if d["id"] and d.get("tenant_id") == event["tenant_id"]]
+    for_event_fn = getattr(stores.tenants, "list_deliveries_for_event", None)
+    if for_event_fn is not None:
+        deliveries = for_event_fn(event["id"], tenant_id)
+    else:
+        deliveries = [
+            d for d in stores.tenants.list_deliveries(tenant_id, limit=200)
+            if d.get("event_row_id", event["id"]) == event["id"]
+            and d.get("tenant_id") == event["tenant_id"]
+        ]
+
+    # Show exact data mapped per destination so operators can audit what data
+    # went to what platform (credentials masked/redacted).
+    from .adapters import get_adapter
+    from .forwarder import _event_allowed, _mapped_event_name
+
+    adapter_event = {
+        "row_id": event["id"],
+        "tenant_id": event["tenant_id"],
+        "event_id": event["event_id"],
+        "name": event["name"],
+        "received_at": event.get("received_at"),
+        "received_at_unix": (
+            int(event["received_at"].timestamp())
+            if hasattr(event.get("received_at"), "timestamp") else 0
+        ),
+        "payload": raw_payload,
+        "user_agent": event.get("user_agent"),
+        "source_origin": event.get("source_origin"),
+        "consent_state": event.get("consent_state"),
+        "client_ip": None,
+        "consent_signals": {},
+    }
+    dest_by_id = {
+        d["id"]: d for d in stores.tenants.list_destinations(event["tenant_id"])
+    }
+    destination_previews = []
+    for d in deliveries:
+        dest = dest_by_id.get(d["destination_id"])
+        mapped_str = None
+        if dest:
+            cfg = dest.get("config") or {}
+            if not _event_allowed(event["name"], cfg.get("event_filter")):
+                mapped_str = "SUPPRESSED (filtered by destination rule)"
+            else:
+                try:
+                    ev_copy = dict(adapter_event)
+                    ev_copy["name"] = _mapped_event_name(event["name"], cfg.get("event_map"))
+                    mapped = get_adapter(dest["type"])(cfg).map(ev_copy)
+                    if mapped is None:
+                        mapped_str = "SUPPRESSED (consent or required identifier missing)"
+                    else:
+                        mapped_str = _json.dumps(
+                            masking.mask_payload(mapped), indent=2, sort_keys=True
+                        )
+                except Exception as exc:
+                    mapped_str = "Mapping error: {0}".format(exc)
+        destination_previews.append({
+            "delivery": d,
+            "destination_name": (dest or {}).get("name") or d.get("destination_name") or "",
+            "mapped_payload": mapped_str,
+        })
+
     return render_template(
         "admin/event_detail.html", event=event,
         payload=_json.dumps(safe_payload, indent=2, sort_keys=True),
         user_agent=masking.mask_user_agent(event.get("user_agent")),
         ip_hash=masking.mask_hash(event.get("client_ip_hash")),
+        match_keys=match_keys,
         deliveries=deliveries,
+        destination_previews=destination_previews,
         tenant=_tenant_record(tenant_id))
 
 
@@ -542,24 +671,48 @@ def event_detail(event_id):
 
 
 #: Editable non-secret fields per adapter type: (name, label, hint).
+_RULE_FIELDS = [
+    ("event_filter", "Event filter",
+     "optional: allowlist e.g. purchase,checkout or blocklist !page_view"),
+    ("event_map", "Event name map (JSON)",
+     'optional: e.g. {"signup":"CompleteRegistration"}'),
+]
+
 DESTINATION_FIELDS = {
     "meta": [
         ("pixel_id", "Pixel / dataset id", None),
         ("api_version", "API version", "default v20.0"),
         ("test_event_code", "Test event code",
          "from Events Manager > Test Events; leave blank for live data"),
-    ],
-    "ga4": [("measurement_id", "Measurement id", None)],
-    "tiktok": [("pixel_code", "Pixel code", None)],
-    "klaviyo": [("company_id", "Klaviyo company id", None)],
-    "pinterest": [("ad_account_id", "Pinterest ad account id", None)],
-    "snap": [("pixel_id", "Snapchat pixel id", None)],
+    ] + _RULE_FIELDS,
+    "ga4": [("measurement_id", "Measurement id", None)] + _RULE_FIELDS,
+    "tiktok": [("pixel_code", "Pixel code", None)] + _RULE_FIELDS,
+    "klaviyo": [("company_id", "Klaviyo company id", None)] + _RULE_FIELDS,
+    "pinterest": [("ad_account_id", "Pinterest ad account id", None)] + _RULE_FIELDS,
+    "snap": [("pixel_id", "Snapchat pixel id", None)] + _RULE_FIELDS,
     "linkedin": [("conversion_urn", "Conversion URN",
-                  "urn:lla:llaPartnerConversion:...")],
+                  "urn:lla:llaPartnerConversion:...")] + _RULE_FIELDS,
     "google_ads": [
         ("customer_id", "Google Ads customer id", None),
         ("conversion_action", "Conversion action",
          "customers/<id>/conversionActions/<id>"),
+    ] + _RULE_FIELDS,
+}
+
+#: Secret inputs required per destination type on creation.
+DESTINATION_SECRETS = {
+    "meta": [("access_token", "Access token")],
+    "ga4": [("api_secret", "API secret")],
+    "tiktok": [("access_token", "Access token")],
+    "klaviyo": [("private_key", "Private API key")],
+    "pinterest": [("access_token", "Access token")],
+    "snap": [("access_token", "Access token")],
+    "linkedin": [("access_token", "Access token")],
+    "google_ads": [
+        ("client_id", "OAuth client id"),
+        ("client_secret", "OAuth client secret"),
+        ("refresh_token", "OAuth refresh token"),
+        ("developer_token", "Developer token"),
     ],
 }
 
@@ -596,11 +749,17 @@ def _destination_fields(form, existing=None):
             # one: an old code means events keep going to Test Events and never
             # reach live data, which is confusing to debug.
             config.pop(key, None)
-    for key in ("access_token", "api_secret", "private_key"):
-        value = (form.get(key) or "").strip()
-        if value:
-            config[key] = value
-    for key in ("client_id", "client_secret", "refresh_token",
+
+    for rule_key in ("event_filter", "event_map"):
+        if rule_key in form:
+            value = (form.get(rule_key) or "").strip()
+            if value:
+                config[rule_key] = value
+            else:
+                config.pop(rule_key, None)
+
+    for key in ("access_token", "api_secret", "private_key",
+                "client_id", "client_secret", "refresh_token",
                 "developer_token"):
         value = (form.get(key) or "").strip()
         if value:
@@ -621,7 +780,10 @@ def destinations():
         row["shown"], row["redacted"] = masking.mask_config(row["config"])
     return render_template("admin/destinations.html", destinations=rows,
                            tenant=_tenant_record(tenant_id),
-                           adapter_types=registered_types())
+                           tenants=stores.tenants.list_tenants() if is_super(user) else [],
+                           adapter_types=registered_types(),
+                           dest_fields=DESTINATION_FIELDS,
+                           dest_secrets=DESTINATION_SECRETS)
 
 
 @bp.route("/destinations/new", methods=["POST"])
@@ -743,6 +905,44 @@ def destination_toggle(destination_id):
     return redirect(url_for("admin.destinations", tenant=tenant_id))
 
 
+def _build_test_sample(tenant_id, event_name="page_view",
+                       url="https://example.invalid/test",
+                       client_ip="203.0.113.9"):
+    """Build a valid synthetic event carrying match keys for all adapters."""
+    import hashlib
+    import time as _time
+
+    placeholder_email = hashlib.sha256(b"admin-test@example.invalid").hexdigest()
+    now = int(_time.time())
+    return {
+        "row_id": 0,
+        "tenant_id": tenant_id,
+        "event_id": "test-" + auth.new_csrf_token()[:12],
+        "name": event_name,
+        "received_at": None,
+        "received_at_unix": now,
+        "payload": {
+            "event_time": now,
+            "user_data": {
+                "em": placeholder_email,
+                "fbp": "fb.1.{0}.123456789".format(now),
+                "gclid": "test-gclid-123",
+                "client_id": "pttest1234567890",
+                "client_user_agent": "pytracking-admin-test/1.0",
+                "country": "us",
+            },
+            "custom_data": {"value": 1.0, "currency": "USD", "test": True},
+            "source": {"url": url},
+        },
+        "user_agent": "pytracking-admin-test/1.0",
+        "source_origin": "admin-test",
+        "consent_state": 1,
+        # RFC 5737 documentation IP so IP-forwarding paths are exercised safely.
+        "client_ip": client_ip,
+        "consent_signals": {},
+    }
+
+
 @bp.route("/destinations/<int:destination_id>/test", methods=["POST"])
 @login_required
 def destination_test(destination_id):
@@ -763,40 +963,10 @@ def destination_test(destination_id):
         return redirect(url_for("admin.destinations"))
 
     from .adapters import get_adapter
-    from .adapters.base import SUCCESS
+    from .adapters.base import SUCCESS, SUPPRESSED
 
-    # A synthetic but *valid* event: Meta rejects a payload with no matchable
-    # user identifier ("You haven't added sufficient customer information
-    # parameter"), so the test carries a hashed email. The value is a fixed
-    # placeholder, not a real customer.
-    import hashlib
-
-    placeholder_email = hashlib.sha256(b"admin-test@example.invalid").hexdigest()
-    sample = {
-        "row_id": 0,
-        "tenant_id": tenant_id,
-        "event_id": "test-" + auth.new_csrf_token()[:12],
-        "name": "page_view",
-        "received_at": None,
-        "received_at_unix": int(__import__("time").time()),
-        "payload": {
-            "user_data": {
-                "em": placeholder_email,
-                "client_user_agent": "pytracking-admin-test/1.0",
-            },
-            "custom_data": {"test": True},
-            "source": {"url": "https://example.invalid/test"},
-        },
-        "user_agent": "pytracking-admin-test",
-        "source_origin": "admin-test",
-        "consent_state": 1,
-        # A documentation-range address (RFC 5737), never a real visitor's.
-        # Included so the test exercises the same user_data shape as a live
-        # event: without it the IP field was silently untested, and a payload
-        # that Meta rejects for that field would only fail in production.
-        "client_ip": "203.0.113.9",
-        "consent_signals": {},
-    }
+    sample = _build_test_sample(tenant_id)
+    sample["client_ip"] = "203.0.113.9"
     try:
         adapter_class = get_adapter(row["type"])
         adapter = adapter_class(row["config"])
@@ -814,6 +984,9 @@ def destination_test(destination_id):
             " — sent with test_event_code {0}; it should appear under Test "
             "Events within a minute".format(used) if used else
             " — no test_event_code set, so it went to live data"), "success")
+    elif verdict == SUPPRESSED:
+        flash("Test event was suppressed by {0} (missing required click/consent parameter).".format(
+            row["type"]), "warning")
     else:
         flash("Test event returned {0} (HTTP {1}): {2}".format(
             verdict, status_code, _provider_message(body)), "error")
@@ -869,9 +1042,27 @@ def deliveries():
     if status not in (None, "pending", "delivered", "dead", "suppressed"):
         status = None
     rows = stores.tenants.list_deliveries(tenant_id, status=status, limit=100)
+    counts = stores.tenants.delivery_counts(tenant_id)
     return render_template("admin/deliveries.html", deliveries=rows,
-                           selected=status or "all",
+                           counts=counts, selected=status or "all",
                            tenant=_tenant_record(tenant_id))
+
+
+@bp.route("/deliveries/requeue-all", methods=["POST"])
+@login_required
+def delivery_requeue_all():
+    if not require_csrf():
+        flash("Your session expired. Try again.", "error")
+        return redirect(url_for("admin.deliveries"))
+    stores = get_stores()
+    tenant_id = scoped_tenant(current_user(),
+                              request.form.get("tenant", type=int))
+    requeue_all = getattr(stores.tenants, "requeue_all_dead", None)
+    count = requeue_all(tenant_id) if requeue_all is not None else 0
+    audit("delivery.requeue_all", "delivery", None, "count={0}".format(count))
+    flash("Requeued {0} dead delivery(ies).".format(count),
+          "success" if count else "warning")
+    return redirect(url_for("admin.deliveries", tenant=tenant_id))
 
 
 @bp.route("/deliveries/<int:delivery_id>/requeue", methods=["POST"])
@@ -915,12 +1106,15 @@ def settings():
     keys = stores.tenants.list_keys(tenant_id)
     for key in keys:
         key["masked"] = masking.mask_key(key["write_key"])
+    from . import webhooks
+
     return render_template(
         "admin/settings.html", keys=keys,
         origins=stores.tenants.list_origins(tenant_id),
         new_key=session.pop("new_key", None),
         new_key_kind=session.pop("new_key_kind", None),
         new_key_secret=session.pop("new_key_secret", None),
+        webhook_providers=webhooks.SUPPORTED_PROVIDERS,
         tenant=_tenant_record(tenant_id))
 
 
@@ -938,7 +1132,7 @@ def key_new():
         flash("Pick a tenant first.", "warning")
         return redirect(url_for("admin.overview"))
     # A server key authenticates by HMAC instead of an Origin header, so it
-    # needs a second secret that the caller signs with (D36).
+    # needs a second secret that the caller signs with.
     kind = "server" if request.form.get("kind") == "server" else "browser"
     write_key = ("wk_" if kind == "browser" else "sk_") + secrets.token_hex(16)
     server_secret = secrets.token_hex(32) if kind == "server" else None
@@ -968,6 +1162,27 @@ def key_toggle(key_id):
         audit("key.toggle", "tenant_key", key_id,
               "active={0}".format(not rows[0]["active"]))
     return redirect(url_for("admin.settings", tenant=tenant_id))
+
+
+@bp.route("/settings/woocommerce-plugin.php")
+@login_required
+def download_woocommerce_plugin():
+    """Serve the ready-to-install WooCommerce plugin file from the admin UI."""
+    from flask import Response
+
+    plugin_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "integrations", "woocommerce", "pytracking-woocommerce.php",
+    )
+    with open(plugin_path, "r", encoding="utf-8") as handle:
+        content = handle.read()
+    return Response(
+        content,
+        mimetype="text/plain; charset=utf-8",
+        headers={
+            "Content-Disposition": "attachment; filename=pytracking-woocommerce.php"
+        },
+    )
 
 
 @bp.route("/settings/origins", methods=["POST"])
@@ -1005,6 +1220,203 @@ def origin_delete(origin_id):
     stores.tenants.delete_origin(origin_id, tenant_id)
     audit("origin.delete", "tenant_origin", origin_id)
     return redirect(url_for("admin.settings", tenant=tenant_id))
+
+
+# ---------------------------------------------------------------------------
+# Live Debugger & System Health
+# ---------------------------------------------------------------------------
+
+
+def _read_debug_log_tail(max_lines=40):
+    from .forwarder import redact
+
+    path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "pytracking-debug.log",
+    )
+    if not os.path.isfile(path):
+        return []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            lines = handle.read().splitlines()
+        return [redact(line) for line in lines[-max_lines:]]
+    except OSError:
+        return []
+
+
+@bp.route("/debug", methods=["GET", "POST"])
+@login_required
+def debug():
+    stores = get_stores()
+    user = current_user()
+    tenant_id = _tenant_arg(user)
+    sim_result = None
+    live_results = None
+
+    if request.method == "POST":
+        if not require_csrf():
+            flash("Your session expired. Try again.", "error")
+            return redirect(url_for("admin.debug"))
+        target_tenant = scoped_tenant(user, request.form.get("tenant", type=int))
+        event_name = (request.form.get("event_name") or "purchase").strip()[:64]
+        mode = request.form.get("mode") or "preview"
+        if target_tenant is None:
+            flash("Pick a tenant first.", "warning")
+        else:
+            import json as _json
+            from .adapters import get_adapter
+            from .forwarder import _event_allowed, _mapped_event_name
+
+            sample = _build_test_sample(
+                target_tenant,
+                event_name=event_name,
+                url=request.url_root.rstrip("/") + "/",
+            )
+            active_dests = [
+                d for d in stores.tenants.list_destinations(target_tenant)
+                if d.get("active")
+            ]
+
+            if mode == "send":
+                live_results = []
+                for d in active_dests:
+                    cfg = d["config"] or {}
+                    ev_copy = dict(sample)
+                    ev_copy["name"] = _mapped_event_name(event_name, cfg.get("event_map"))
+                    if not _event_allowed(event_name, cfg.get("event_filter")):
+                        live_results.append({
+                            "type": d["type"],
+                            "name": d["name"],
+                            "verdict": "suppressed",
+                            "status_code": None,
+                            "response": "Filtered by destination rule",
+                            "payload": "—",
+                        })
+                        continue
+                    try:
+                        adapter = get_adapter(d["type"])(cfg)
+                        mapped = adapter.map(ev_copy)
+                        status_code, body, verdict = adapter.deliver(ev_copy)
+                        live_results.append({
+                            "type": d["type"],
+                            "name": d["name"],
+                            "verdict": verdict,
+                            "status_code": status_code,
+                            "response": (body or "")[:500] or "(empty body)",
+                            "payload": _json.dumps(
+                                masking.mask_payload(mapped) if isinstance(mapped, dict) else mapped,
+                                indent=2,
+                            ) if mapped is not None else "SUPPRESSED",
+                        })
+                    except Exception as exc:
+                        live_results.append({
+                            "type": d["type"],
+                            "name": d["name"],
+                            "verdict": "error",
+                            "status_code": None,
+                            "response": "{0}: {1}".format(type(exc).__name__, exc),
+                            "payload": "—",
+                        })
+                audit("debug.send_test", "tenant", target_tenant, event_name)
+            else:
+                mapped_previews = []
+                for d in active_dests:
+                    cfg = d["config"] or {}
+                    if not _event_allowed(event_name, cfg.get("event_filter")):
+                        mapped_previews.append({
+                            "type": d["type"],
+                            "name": d["name"],
+                            "payload": "SUPPRESSED (filtered by destination rule)",
+                        })
+                        continue
+                    try:
+                        ev_copy = dict(sample)
+                        ev_copy["name"] = _mapped_event_name(event_name, cfg.get("event_map"))
+                        cls = get_adapter(d["type"])
+                        mapped = cls(cfg).map(ev_copy)
+                        mapped_previews.append({
+                            "type": d["type"],
+                            "name": d["name"],
+                            "payload": _json.dumps(
+                                masking.mask_payload(mapped) if isinstance(mapped, dict) else mapped,
+                                indent=2,
+                            ) if mapped is not None else "SUPPRESSED",
+                        })
+                    except Exception as exc:
+                        mapped_previews.append({
+                            "type": d["type"],
+                            "name": d["name"],
+                            "payload": "Error: {0}".format(exc),
+                        })
+                sim_result = mapped_previews
+
+    recent_events = stores.tenants.list_events(tenant_id, limit=15)
+    for ev in recent_events:
+        ud = ev.get("user_data") if isinstance(ev.get("user_data"), dict) else {}
+        ev["match_badges"] = [
+            label for label, present in (
+                ("EM", bool(ud.get("em"))),
+                ("PH", bool(ud.get("ph"))),
+                ("UA", bool(ev.get("user_agent") or ud.get("client_user_agent"))),
+                ("FBP/C", bool(ud.get("fbp") or ud.get("fbc") or ud.get("fbclid"))),
+                ("PT_ID", bool(ud.get("client_id"))),
+                ("GEO", bool(ud.get("country") or ud.get("ct"))),
+            ) if present
+        ]
+    recent_deliveries = stores.tenants.list_deliveries(tenant_id, limit=15)
+    destinations_list = stores.tenants.list_destinations(tenant_id)
+    return render_template(
+        "admin/debug.html",
+        recent_events=recent_events,
+        recent_deliveries=recent_deliveries,
+        destinations=destinations_list,
+        tenants=stores.tenants.list_tenants() if is_super(user) else [],
+        log_lines=_read_debug_log_tail(),
+        sim_result=sim_result,
+        live_results=live_results,
+        debug_enabled=(os.environ.get("PYTRACKING_DEBUG") == "1"),
+        tenant=_tenant_record(tenant_id),
+    )
+
+
+@bp.route("/system")
+@login_required
+def system_health():
+    stores = get_stores()
+    user = current_user()
+    tenant_id = _tenant_arg(user)
+    from .adapters import BUILTIN_ADAPTERS, registered_types
+
+    all_types = registered_types()
+    plugins = [t for t in all_types if t not in BUILTIN_ADAPTERS]
+
+    last_fn = getattr(stores.tenants, "last_delivery_activity", None)
+    last_delivery = last_fn(tenant_id) if last_fn is not None else None
+    profiles_fn = getattr(stores.tenants, "count_visitor_profiles", None)
+    visitor_profiles = profiles_fn(tenant_id) if profiles_fn is not None else 0
+
+    checks = [
+        ("Encryption key (PYTRACKING_SECRET_KEY)", crypto.available(),
+         "Configured" if crypto.available() else "Missing (credentials cannot be encrypted)"),
+        ("IP salt (PYTRACKING_IP_SALT)", bool(os.environ.get("PYTRACKING_IP_SALT")),
+         "Configured" if os.environ.get("PYTRACKING_IP_SALT") else "Missing"),
+        ("Session secret (PYTRACKING_SESSION_SECRET)", auth.session_secret_problem() is None,
+         "Configured" if auth.session_secret_problem() is None else auth.session_secret_problem()),
+        ("Debug logging (PYTRACKING_DEBUG)", os.environ.get("PYTRACKING_DEBUG") == "1",
+         "Enabled" if os.environ.get("PYTRACKING_DEBUG") == "1" else "Off (normal)"),
+        ("HTTPS session cookies", os.environ.get("PYTRACKING_INSECURE_COOKIES") != "1",
+         "Secure only" if os.environ.get("PYTRACKING_INSECURE_COOKIES") != "1" else "Insecure (dev HTTP mode)"),
+    ]
+    return render_template(
+        "admin/system.html",
+        checks=checks,
+        builtin_adapters=sorted(BUILTIN_ADAPTERS.keys()),
+        plugin_adapters=plugins,
+        last_delivery=last_delivery,
+        visitor_profiles=visitor_profiles,
+        retention_days=os.environ.get("PYTRACKING_RETENTION_DAYS", "90"),
+        tenant=_tenant_record(tenant_id),
+    )
 
 
 # ---------------------------------------------------------------------------

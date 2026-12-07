@@ -1,17 +1,16 @@
 -- SPDX-License-Identifier: Apache-2.0
--- pytracking - Phase 3 schema: destinations and the delivery queue.
+-- Destinations and the delivery queue.
 -- Idempotent: every CREATE uses IF NOT EXISTS, so re-running is a no-op.
 --
 -- Deliveries are materialised by the forwarder, not by the receiver, so the
--- ingest path stays as fast as Phase 1 accepted it (decision D25).
+-- ingest path stays fast and never blocks on outbound queues.
 
 CREATE TABLE IF NOT EXISTS destinations (
     id          BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     tenant_id   BIGINT UNSIGNED NOT NULL,
     type        ENUM('meta', 'ga4', 'tiktok') NOT NULL,
     name        VARCHAR(128) NOT NULL DEFAULT 'default',
-    -- Provider configuration: endpoint identifiers and credentials. Stored in
-    -- clear for now; encryption at rest is deferred (decision D25).
+    -- Provider configuration: endpoint identifiers and credentials.
     config_json JSON NOT NULL,
     active      TINYINT(1) NOT NULL DEFAULT 1,
     created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,

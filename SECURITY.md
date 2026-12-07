@@ -2,111 +2,94 @@
 
 ## Reporting a vulnerability
 
-Report privately, not in a public issue. Use GitHub's **Report a
-vulnerability** button on the Security tab of this repository, which opens a
-private advisory. Please include:
+Report vulnerabilities privately rather than in a public issue. Use GitHub's
+**Report a vulnerability** button on the Security tab of this repository to open
+a private advisory, and include:
 
 - what you can do that you should not be able to,
 - the smallest request or page that demonstrates it,
 - the version or commit you tested.
 
-You will get an acknowledgement, an assessment, and a fix or a reasoned
-refusal. There is no bounty.
-
 ## Scope
 
-In scope: this repository's code as deployed — the receiver, the browser SDK,
-the forwarder, the admin UI, and the schema.
+In scope: this repository's code — the receiver, browser SDK, forwarder, admin
+UI, and database schema.
 
-Out of scope: the hosting platform (cPanel, LiteSpeed, Passenger), provider
-behaviour (Meta, Google, TikTok), and anything reachable only with valid
-credentials the reporter already holds.
+Out of scope: the hosting platform (cPanel, LiteSpeed, Passenger, reverse
+proxies), provider behaviour (Meta, Google, TikTok, etc.), and anything
+reachable only with valid credentials you already hold.
 
-## What the system already does
-
-Recorded here so a report can be judged against intent rather than guesswork.
+## Security model
 
 **Ingest**
-- Write keys resolve to a tenant; an unknown, missing, inactive or malformed
-  key returns a silent 204, so validity cannot be probed.
-- The `Origin` header must appear in that tenant's `tenant_origins`, or nothing
-  is written. Fail-closed: no configured origins means no writes.
-- Bodies over 16 KB are rejected with 413.
+- Write keys resolve to a tenant; an unknown, missing, inactive, or malformed
+  key returns a silent `204`, so key validity cannot be probed.
+- Browser keys require the `Origin` header to appear in that tenant's
+  `tenant_origins` allowlist (fail-closed: no configured origins means no
+  writes).
+- Bodies over 16 KB are rejected with `413`.
 - `(tenant_id, event_id)` is unique, so a replay stores one row.
-- **The visitor's IP is stored in clear** (`events.client_ip`) because Meta and
-  GA4 use it as a match key. An HMAC-SHA256 digest is stored alongside it. This
-  supersedes the original hash-only rule: read D37 before deploying to a tenant
-  that promises otherwise. Retention (90 days by default) is what bounds it.
-- Consent Mode v2 signals are honoured per destination, and a withheld event is
-  closed as `suppressed` rather than sent (D37).
-- The write key is stripped from the stored payload (D15).
+- The visitor's IP is stored in `events.client_ip` because Meta and GA4 use it
+  as a match key; an HMAC-SHA256 digest is also stored in `client_ip_hash`.
+  Retention (`PYTRACKING_RETENTION_DAYS`, default 90) bounds how long data is
+  kept.
+- Consent Mode v2 signals are honoured per destination, and withheld events are
+  closed as `suppressed` rather than forwarded.
+- The `wk` write key is stripped from the stored `payload_json`.
 
 **Server keys**
-- A key with `kind = 'server'` bypasses the origin check and authenticates by
-  HMAC instead (D36). That weakens the guarantee for that key alone: it is a
-  bearer credential, so treat `sk_` keys like a database password.
-- The signed text includes a timestamp that must be within five minutes, so a
-  captured request cannot be replayed. Signature comparison is constant-time.
-- A server key with no secret configured is refused, not accepted unchecked.
+- A key with `kind = 'server'` bypasses the browser `Origin` check and
+  authenticates by HMAC-SHA256 (`X-PT-Timestamp` + `X-PT-Signature`). Treat
+  `sk_` keys and `server_secret` like database passwords.
+- The signed text includes a timestamp that must be within 5 minutes, and
+  signature comparison is constant-time (`hmac.compare_digest`).
+- A server key with no secret configured is refused.
 
 **Credentials**
-- Destination configs are encrypted at rest with Fernet, keyed from
-  `PYTRACKING_SECRET_KEY` (D26).
-- Provider tokens are masked in every admin response; only `set` is shown.
-- Error text is passed through a redactor before it is stored, so a token in a
-  URL cannot leak into `deliveries.last_error`.
+- Destination configs are encrypted at rest with Fernet (`PYTRACKING_SECRET_KEY`).
+- Provider tokens are masked in every admin response and shown only as `set`.
+- Error text is redacted before being stored in `deliveries.last_error`.
 
 **Admin**
-- Passwords are argon2id; sessions are signed cookies re-validated against the
-  database each request, so deactivation takes effect immediately.
-- Every state-changing POST requires a CSRF token, compared in constant time.
-- Sign-in is throttled per email and per hashed client IP.
-- Tenant scoping is enforced in `scoped_tenant()` and applied to every query; a
-  tenant user cannot reach another tenant's rows by editing a URL.
-- `?next=` is restricted to local paths, so sign-in cannot be used as an open
-  redirect.
-- PII in the UI is masked before rendering: hashes as a prefix, credentials as
-  `set`, write keys as a short prefix.
+- Passwords use argon2id; sessions use signed cookies re-validated against the
+  database on each request so account deactivation takes effect immediately.
+- Every state-changing `POST` requires a CSRF token compared in constant time.
+- Sign-in is throttled per email (5 failures / 15 min) and per hashed IP (20
+  failures / 15 min).
+- Tenant scoping is enforced in `scoped_tenant()` and applied to every query.
+- `?next=` redirects are restricted to local paths to prevent open redirects.
+- PII in the admin UI is masked before rendering.
 
-**Known limitations, recorded rather than hidden**
-- **Credential encryption is only as good as the key's backup.** Losing
-  `PYTRACKING_SECRET_KEY` makes stored tokens unreadable; the forwarder
-  dead-letters rather than crashing, and tokens must be re-entered.
-- **The admin shares the receiver's domain** (D26). Accepted trade-off; moving
-  the blueprint to its own vhost is the isolation step.
-- **No rate limiting on ingest** (D13). Passenger spawns multiple processes, so
-  an in-process limiter would be unreliable; an external store is needed.
-- **`config_json` may still hold plaintext** for rows written before migration
-  004. `SELECT id FROM destinations WHERE config_enc IS NULL;` finds them.
-- **HTMX is a placeholder.** `static/htmx.min.js` is a no-op so every form
-  works as a plain POST; no third-party minified bundle is vendored.
+**Known limitations**
+- **Credential encryption depends on backing up `PYTRACKING_SECRET_KEY`.**
+  Losing the key makes stored tokens unreadable; the forwarder dead-letters
+  deliveries rather than crashing, and tokens must be re-entered.
+- **The admin UI shares the receiver's Flask app.** Isolate `/admin` behind a
+  separate virtual host or access control at the proxy layer if required.
+- **No built-in rate limiting on `/api/v2/ev`.** Because multi-worker WSGI
+  deployments do not share in-process memory, apply rate limiting at the reverse
+  proxy / WAF layer.
+- **Legacy `config_json` plaintext rows** written prior to migration 004 stay
+  plaintext until re-saved in the admin UI (`SELECT id FROM destinations WHERE
+  config_enc IS NULL;`).
+- **HTMX is a no-op placeholder.** `static/htmx.min.js` is intentionally a
+  placeholder so forms work as standard HTTP POSTs without vendoring external
+  minified bundles.
 
 ## Hardening checklist
 
-Run through this before exposing a new deployment. Each item is a thing that
-has actually gone wrong on this project or on the host it runs on.
-
-- [ ] `PYTRACKING_SECRET_KEY` set, backed up, and identical on every worker.
-- [ ] `PYTRACKING_SESSION_SECRET` set, at least 32 characters.
-- [ ] `PYTRACKING_IP_SALT` set and not reused from another system.
-- [ ] Database user has only the privileges it needs; not `root`.
-- [ ] `DB_PASSWORD` rotated since it was first written down.
-- [ ] No test origins (`localhost`) left in `tenant_origins` for a real tenant.
-- [ ] No `test_event_code` left set on a live destination — events with a code
-      go to Test Events and never reach live data.
+- [ ] `PYTRACKING_SECRET_KEY` set, backed up, and identical across all workers.
+- [ ] `PYTRACKING_SESSION_SECRET` set (at least 32 characters).
+- [ ] `PYTRACKING_IP_SALT` set and unique to this deployment.
+- [ ] Database user granted only the privileges needed (not `root`).
+- [ ] No test origins (`localhost`) left in `tenant_origins` for live tenants.
+- [ ] No `test_event_code` left on a live destination.
 - [ ] `SELECT id FROM destinations WHERE config_enc IS NULL;` returns nothing.
-- [ ] Write keys are random and not reused between tenants.
-- [ ] `/admin` reachable; the landing page reports `Admin: registered`.
+- [ ] Write keys are random and never shared between tenants.
 - [ ] Cron runs both `forwarder.py` and `purge.py`.
-- [ ] Logs rotated: `forwarder.log`, `pytracking-debug.log`, `stderr.log`.
-- [ ] `acceptance.py` and `diagnose.py` removed from the served tree.
-- [ ] HTTPS enforced; `SESSION_COOKIE_SECURE` stays on.
-- [ ] Backups taken of the database **and** `PYTRACKING_SECRET_KEY` together.
-- [ ] Reviewed that `events.client_ip` holds real addresses, and that the
-      retention window is acceptable for the privacy promise you make (D37).
-- [ ] Any `sk_` server key is scoped to one integration, and `server_secret` is
-      kept out of the repository and out of logs.
-- [ ] `PYTRACKING_COOKIE_DOMAIN` set if the app is served from a host whose
-      registrable domain the naive last-two-labels guess gets wrong.
-- [ ] New adapters (Klaviyo, Pinterest, Snap, LinkedIn, Google Ads) verified
-      against a real account before being trusted in production (D39).
+- [ ] Logs rotated (`forwarder.log`, `purge.log`, `pytracking-debug.log`).
+- [ ] HTTPS enforced (`PYTRACKING_INSECURE_COOKIES` unset).
+- [ ] Database and `PYTRACKING_SECRET_KEY` backed up together.
+- [ ] `PYTRACKING_COOKIE_DOMAIN` set if using a multi-part TLD (e.g. `.co.uk`).
+- [ ] Unverified adapters (`klaviyo`, `pinterest`, `snap`, `linkedin`,
+      `google_ads`) tested with real credentials before production use.

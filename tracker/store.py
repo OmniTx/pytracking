@@ -14,10 +14,10 @@ import secrets
 def _destination_config(config_json, config_enc):
     """Return the destination config, preferring the encrypted column.
 
-    Falls back to plaintext ``config_json`` for rows written before decision
-    D26. An encrypted value that cannot be decrypted (key rotated, key
-    missing) yields an empty config, so the adapter reports a missing
-    credential and dead-letters instead of the run crashing.
+    Falls back to plaintext ``config_json`` for legacy rows. An encrypted value
+    that cannot be decrypted (key rotated, key missing) yields an empty config,
+    so the adapter reports a missing credential and dead-letters instead of
+    the run crashing.
     """
     if config_enc:
         from . import crypto
@@ -203,7 +203,7 @@ class MySQLStore:
             )
         self.connection.commit()
 
-    # -- retention (decision D33) -----------------------------------------
+    # -- retention --------------------------------------------------------
 
     def delete_old_deliveries(self, days, limit):
         """Delete *delivered* rows older than *days*; keep dead and pending.
@@ -243,3 +243,87 @@ class MySQLStore:
             deleted = cursor.rowcount
         self.connection.commit()
         return deleted
+
+    # -- visitor profile stitching ---------------------------------------
+
+    def stitch_visitor_profile(self, tenant_id, event):
+        """Upsert known match keys for ``client_id`` and enrich *event* in-place.
+
+        Degrades silently if ``visitor_profiles`` has not been migrated yet so
+        upgrades remain zero-downtime.
+        """
+        payload = event.get("payload")
+        if not isinstance(payload, dict):
+            return
+        user_data = payload.get("user_data")
+        if not isinstance(user_data, dict):
+            user_data = {}
+            payload["user_data"] = user_data
+        pt_id = user_data.get("client_id")
+        if not pt_id or not isinstance(pt_id, str) or len(pt_id) > 64:
+            return
+
+        fields = (
+            ("em", "em_hash"),
+            ("ph", "ph_hash"),
+            ("external_id", "external_id"),
+            ("country", "country"),
+            ("st", "region"),
+            ("ct", "city"),
+            ("zp", "zip"),
+        )
+        try:
+            with self.connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT em_hash, ph_hash, external_id, country, region, city, zip "
+                    "FROM visitor_profiles WHERE tenant_id = %s AND pt_id = %s LIMIT 1",
+                    (tenant_id, pt_id),
+                )
+                row = cursor.fetchone()
+                stored = {}
+                if row:
+                    for idx, (_, col) in enumerate(fields):
+                        if row[idx]:
+                            stored[col] = row[idx]
+
+                # Enrich the outgoing event with any missing fields from the profile.
+                for payload_key, col in fields:
+                    if not user_data.get(payload_key) and stored.get(col):
+                        user_data[payload_key] = stored[col]
+
+                # Persist any newly observed fields back to the profile.
+                merged = {
+                    col: user_data.get(payload_key) or stored.get(col)
+                    for payload_key, col in fields
+                }
+                cursor.execute(
+                    "INSERT INTO visitor_profiles "
+                    "(tenant_id, pt_id, em_hash, ph_hash, external_id, country, region, city, zip, last_seen_at) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NOW()) "
+                    "ON DUPLICATE KEY UPDATE "
+                    "  em_hash = COALESCE(VALUES(em_hash), em_hash), "
+                    "  ph_hash = COALESCE(VALUES(ph_hash), ph_hash), "
+                    "  external_id = COALESCE(VALUES(external_id), external_id), "
+                    "  country = COALESCE(VALUES(country), country), "
+                    "  region = COALESCE(VALUES(region), region), "
+                    "  city = COALESCE(VALUES(city), city), "
+                    "  zip = COALESCE(VALUES(zip), zip), "
+                    "  last_seen_at = NOW()",
+                    (
+                        tenant_id,
+                        pt_id,
+                        merged["em_hash"],
+                        merged["ph_hash"],
+                        merged["external_id"],
+                        merged["country"],
+                        merged["region"],
+                        merged["city"],
+                        merged["zip"],
+                    ),
+                )
+            self.connection.commit()
+        except Exception:
+            try:
+                self.connection.rollback()
+            except Exception:
+                pass

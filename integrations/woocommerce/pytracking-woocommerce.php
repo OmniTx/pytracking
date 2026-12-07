@@ -1,0 +1,351 @@
+<?php
+/**
+ * Plugin Name: pytracking for WooCommerce
+ * Description: First-party server-side tracking, GTM dataLayer sync, and Meta/GA4/TikTok deduplication for WooCommerce.
+ * Version: 1.0.0
+ * License: Apache-2.0
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+if (!defined('ABSPATH')) {
+    exit;
+}
+
+class Pytracking_WooCommerce {
+    const OPTION_KEY = 'pytracking_wc_settings';
+
+    public function __construct() {
+        add_action('admin_menu', array($this, 'add_admin_menu'));
+        add_action('admin_init', array($this, 'register_settings'));
+        add_action('wp_head', array($this, 'render_head_sdk'), 20);
+        add_action('wp_footer', array($this, 'render_footer_events'), 20);
+        add_action('woocommerce_payment_complete', array($this, 'send_server_purchase'), 20);
+        add_action('woocommerce_order_status_completed', array($this, 'send_server_purchase'), 20);
+    }
+
+    public static function defaults() {
+        return array(
+            'server_url'   => '',
+            'write_key'    => '',
+            'stealth_mode' => 1,
+            'datalayer'    => 1,
+            'meta_dedupe'  => 1,
+            'server_key'   => '',
+            'server_secret'=> '',
+        );
+    }
+
+    public static function settings() {
+        $saved = get_option(self::OPTION_KEY, array());
+        return wp_parse_args(is_array($saved) ? $saved : array(), self::defaults());
+    }
+
+    public function add_admin_menu() {
+        add_submenu_page(
+            'woocommerce',
+            'pytracking',
+            'pytracking',
+            'manage_woocommerce',
+            'pytracking-wc',
+            array($this, 'render_settings_page')
+        );
+    }
+
+    public function register_settings() {
+        register_setting('pytracking_wc_group', self::OPTION_KEY, array($this, 'sanitize'));
+    }
+
+    public function sanitize($input) {
+        $out = self::defaults();
+        $out['server_url']    = rtrim(esc_url_raw(isset($input['server_url']) ? $input['server_url'] : ''), '/');
+        $out['write_key']     = sanitize_text_field(isset($input['write_key']) ? $input['write_key'] : '');
+        $out['stealth_mode']  = !empty($input['stealth_mode']) ? 1 : 0;
+        $out['datalayer']     = !empty($input['datalayer']) ? 1 : 0;
+        $out['meta_dedupe']   = !empty($input['meta_dedupe']) ? 1 : 0;
+        $out['server_key']    = sanitize_text_field(isset($input['server_key']) ? $input['server_key'] : '');
+        $out['server_secret'] = sanitize_text_field(isset($input['server_secret']) ? $input['server_secret'] : '');
+        return $out;
+    }
+
+    public function render_settings_page() {
+        if (!current_user_can('manage_woocommerce')) {
+            return;
+        }
+        $s = self::settings();
+        ?>
+        <div class="wrap">
+            <h1>pytracking for WooCommerce</h1>
+            <p>First-party server-side conversion tracking with GTM <code>dataLayer</code> and browser pixel deduplication.</p>
+            <form method="post" action="options.php">
+                <?php settings_fields('pytracking_wc_group'); ?>
+                <table class="form-table">
+                    <tr>
+                        <th scope="row"><label for="pt_url">pytracking Server URL</label></th>
+                        <td>
+                            <input id="pt_url" type="url" class="regular-text" name="<?php echo esc_attr(self::OPTION_KEY); ?>[server_url]" value="<?php echo esc_attr($s['server_url']); ?>" placeholder="https://track.example.com" required>
+                            <p class="description">Base URL of your pytracking installation (no trailing slash).</p>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row"><label for="pt_wk">Browser Write Key (<code>wk_...</code>)</label></th>
+                        <td>
+                            <input id="pt_wk" type="text" class="regular-text" name="<?php echo esc_attr(self::OPTION_KEY); ?>[write_key]" value="<?php echo esc_attr($s['write_key']); ?>" placeholder="wk_..." required>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row">Stealth Endpoints</th>
+                        <td>
+                            <label><input type="checkbox" name="<?php echo esc_attr(self::OPTION_KEY); ?>[stealth_mode]" value="1" <?php checked($s['stealth_mode'], 1); ?>> Use <code>/m/sdk.js</code> &amp; <code>/c/ev</code> (recommended to reduce ad-blocker blocking)</label>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row">GTM &amp; Pixel Deduplication</th>
+                        <td>
+                            <label><input type="checkbox" name="<?php echo esc_attr(self::OPTION_KEY); ?>[datalayer]" value="1" <?php checked($s['datalayer'], 1); ?>> Push events with <code>pt_event_id</code> to <code>window.dataLayer</code> for GTM</label><br>
+                            <label><input type="checkbox" name="<?php echo esc_attr(self::OPTION_KEY); ?>[meta_dedupe]" value="1" <?php checked($s['meta_dedupe'], 1); ?>> Automatically pass matching <code>eventID</code> to <code>fbq()</code> if Meta Pixel is active</label>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row"><label for="pt_sk">Server Key (<code>sk_...</code>, optional)</label></th>
+                        <td>
+                            <input id="pt_sk" type="text" class="regular-text" name="<?php echo esc_attr(self::OPTION_KEY); ?>[server_key]" value="<?php echo esc_attr($s['server_key']); ?>" placeholder="sk_...">
+                            <p class="description">Optional: also sends purchases directly from PHP on payment completion (deduplicated with Thank You page using <code>wc-&lt;order_id&gt;</code>).</p>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row"><label for="pt_sec">Server Signing Secret (optional)</label></th>
+                        <td>
+                            <input id="pt_sec" type="password" class="regular-text" name="<?php echo esc_attr(self::OPTION_KEY); ?>[server_secret]" value="<?php echo esc_attr($s['server_secret']); ?>" autocomplete="off">
+                        </td>
+                    </tr>
+                </table>
+                <?php submit_button('Save pytracking Settings'); ?>
+            </form>
+        </div>
+        <?php
+    }
+
+    public function render_head_sdk() {
+        if (is_admin()) {
+            return;
+        }
+        $s = self::settings();
+        if (empty($s['server_url']) || empty($s['write_key'])) {
+            return;
+        }
+        $sdk_url = $s['server_url'] . (!empty($s['stealth_mode']) ? '/m/sdk.js' : '/static/pytracking.js');
+        $collect_url = $s['server_url'] . (!empty($s['stealth_mode']) ? '/c/ev' : '/api/v2/ev');
+        ?>
+        <script src="<?php echo esc_url($sdk_url); ?>"></script>
+        <script>
+        if (window.pytracking) {
+            window.pytracking.init({
+                url: <?php echo wp_json_encode($collect_url); ?>,
+                writeKey: <?php echo wp_json_encode($s['write_key']); ?>,
+                dataLayer: <?php echo !empty($s['datalayer']) ? 'true' : 'false'; ?>,
+                autoPageView: true
+            });
+        }
+        </script>
+        <?php
+    }
+
+    private function sha256_norm($val, $is_phone = false) {
+        $val = trim((string) $val);
+        if ($val === '') {
+            return '';
+        }
+        if ($is_phone) {
+            $prefix = (strpos($val, '+') === 0) ? '+' : '';
+            $digits = preg_replace('/[^0-9]/', '', $val);
+            if ($digits === '') {
+                return '';
+            }
+            $val = $prefix . $digits;
+        } else {
+            $val = strtolower($val);
+        }
+        return hash('sha256', $val);
+    }
+
+    public function render_footer_events() {
+        if (is_admin() || !function_exists('WC')) {
+            return;
+        }
+        $s = self::settings();
+        if (empty($s['server_url']) || empty($s['write_key'])) {
+            return;
+        }
+        $meta_dedupe = !empty($s['meta_dedupe']);
+        $events_to_fire = array();
+
+        if (function_exists('is_product') && is_product()) {
+            global $product;
+            if ($product && is_a($product, 'WC_Product')) {
+                $events_to_fire[] = array(
+                    'name' => 'view_item',
+                    'meta' => 'ViewContent',
+                    'props' => array(
+                        'currency' => get_woocommerce_currency(),
+                        'value'    => (float) $product->get_price(),
+                        'content_ids' => array((string) ($product->get_sku() ?: $product->get_id())),
+                        'content_name' => $product->get_name(),
+                        'content_type' => 'product',
+                    ),
+                );
+            }
+        } elseif (function_exists('is_order_received_page') && is_order_received_page()) {
+            $order_id = absint(get_query_var('order-received'));
+            $order = $order_id ? wc_get_order($order_id) : false;
+            if ($order && is_a($order, 'WC_Order')) {
+                $items = array();
+                $ids = array();
+                foreach ($order->get_items() as $item) {
+                    $prod = $item->get_product();
+                    $sku_or_id = $prod ? ($prod->get_sku() ?: $prod->get_id()) : $item->get_product_id();
+                    $ids[] = (string) $sku_or_id;
+                    $items[] = array(
+                        'item_id'   => (string) $sku_or_id,
+                        'item_name' => $item->get_name(),
+                        'quantity'  => (int) $item->get_quantity(),
+                        'price'     => (float) $order->get_item_total($item, false, false),
+                    );
+                }
+                $props = array(
+                    'event_id'    => 'wc-' . $order->get_id(),
+                    'order_id'    => (string) $order->get_order_number(),
+                    'value'       => (float) $order->get_total(),
+                    'currency'    => $order->get_currency(),
+                    'content_ids' => $ids,
+                    'content_type'=> 'product',
+                    'items'       => $items,
+                );
+                if ($order->get_billing_email()) $props['em'] = $this->sha256_norm($order->get_billing_email());
+                if ($order->get_billing_phone()) $props['ph'] = $this->sha256_norm($order->get_billing_phone(), true);
+                if ($order->get_billing_first_name()) $props['fn'] = $this->sha256_norm($order->get_billing_first_name());
+                if ($order->get_billing_last_name()) $props['ln'] = $this->sha256_norm($order->get_billing_last_name());
+                if ($order->get_billing_country()) $props['country'] = strtolower($order->get_billing_country());
+                if ($order->get_billing_state()) $props['st'] = strtolower($order->get_billing_state());
+                if ($order->get_billing_city()) $props['ct'] = strtolower($order->get_billing_city());
+                if ($order->get_billing_postcode()) $props['zp'] = strtolower($order->get_billing_postcode());
+                if ($order->get_customer_id()) $props['external_id'] = (string) $order->get_customer_id();
+
+                $events_to_fire[] = array('name' => 'purchase', 'meta' => 'Purchase', 'props' => $props);
+            }
+        } elseif (function_exists('is_checkout') && is_checkout() && WC()->cart) {
+            $items = array();
+            foreach (WC()->cart->get_cart() as $cart_item) {
+                $prod = $cart_item['data'];
+                if ($prod) {
+                    $items[] = array(
+                        'item_id'   => (string) ($prod->get_sku() ?: $prod->get_id()),
+                        'item_name' => $prod->get_name(),
+                        'quantity'  => (int) $cart_item['quantity'],
+                        'price'     => (float) $prod->get_price(),
+                    );
+                }
+            }
+            $events_to_fire[] = array(
+                'name' => 'checkout',
+                'meta' => 'InitiateCheckout',
+                'props' => array(
+                    'value'    => (float) WC()->cart->get_total('edit'),
+                    'currency' => get_woocommerce_currency(),
+                    'items'    => $items,
+                ),
+            );
+        }
+        ?>
+        <script>
+        (function () {
+            if (!window.pytracking) return;
+            var metaDedupe = <?php echo $meta_dedupe ? 'true' : 'false'; ?>;
+            var queued = <?php echo wp_json_encode($events_to_fire); ?>;
+            queued.forEach(function (ev) {
+                var eid = window.pytracking.track(ev.name, ev.props);
+                if (metaDedupe && typeof window.fbq === 'function' && eid) {
+                    window.fbq('track', ev.meta, {
+                        value: ev.props.value,
+                        currency: ev.props.currency,
+                        content_ids: ev.props.content_ids,
+                        content_type: ev.props.content_type
+                    }, { eventID: eid });
+                }
+            });
+
+            if (window.jQuery) {
+                window.jQuery(document.body).on('added_to_cart', function (e, fragments, hash, button) {
+                    var props = { currency: <?php echo wp_json_encode(get_woocommerce_currency()); ?> };
+                    if (button && button.data('product_id')) {
+                        props.content_ids = [String(button.data('product_id'))];
+                        props.content_type = 'product';
+                    }
+                    var eid = window.pytracking.addToCart(props);
+                    if (metaDedupe && typeof window.fbq === 'function' && eid) {
+                        window.fbq('track', 'AddToCart', props, { eventID: eid });
+                    }
+                });
+            }
+        })();
+        </script>
+        <?php
+    }
+
+    public function send_server_purchase($order_id) {
+        $s = self::settings();
+        if (empty($s['server_url']) || empty($s['server_key']) || empty($s['server_secret'])) {
+            return;
+        }
+        $order = wc_get_order($order_id);
+        if (!$order || $order->get_meta('_pytracking_sent')) {
+            return;
+        }
+        $user_data = array();
+        if ($order->get_billing_email()) $user_data['em'] = $this->sha256_norm($order->get_billing_email());
+        if ($order->get_billing_phone()) $user_data['ph'] = $this->sha256_norm($order->get_billing_phone(), true);
+        if ($order->get_billing_first_name()) $user_data['fn'] = $this->sha256_norm($order->get_billing_first_name());
+        if ($order->get_billing_last_name()) $user_data['ln'] = $this->sha256_norm($order->get_billing_last_name());
+        if ($order->get_billing_country()) $user_data['country'] = strtolower($order->get_billing_country());
+        if ($order->get_billing_state()) $user_data['st'] = strtolower($order->get_billing_state());
+        if ($order->get_billing_city()) $user_data['ct'] = strtolower($order->get_billing_city());
+        if ($order->get_billing_postcode()) $user_data['zp'] = strtolower($order->get_billing_postcode());
+        if ($order->get_customer_id()) $user_data['external_id'] = (string) $order->get_customer_id();
+        if (!empty($_COOKIE['_pt_id'])) $user_data['client_id'] = sanitize_text_field(wp_unslash($_COOKIE['_pt_id']));
+        if (!empty($_COOKIE['_fbp'])) $user_data['fbp'] = sanitize_text_field(wp_unslash($_COOKIE['_fbp']));
+        if (!empty($_COOKIE['_fbc'])) $user_data['fbc'] = sanitize_text_field(wp_unslash($_COOKIE['_fbc']));
+
+        $payload = wp_json_encode(array(
+            'wk'         => $s['server_key'],
+            'event_id'   => 'wc-' . $order->get_id(),
+            'name'       => 'purchase',
+            'event_time' => time(),
+            'consent_state' => 1,
+            'user_data'  => $user_data,
+            'custom_data'=> array(
+                'order_id' => (string) $order->get_order_number(),
+                'value'    => (float) $order->get_total(),
+                'currency' => $order->get_currency(),
+            ),
+            'source' => array('url' => home_url('/')),
+        ));
+
+        $ts = (string) time();
+        $sig = hash_hmac('sha256', $ts . '.' . $payload, $s['server_secret']);
+        $endpoint = $s['server_url'] . (!empty($s['stealth_mode']) ? '/c/ev' : '/api/v2/ev');
+
+        wp_remote_post($endpoint, array(
+            'timeout'  => 4,
+            'blocking' => false,
+            'headers'  => array(
+                'Content-Type'   => 'application/json',
+                'X-PT-Timestamp' => $ts,
+                'X-PT-Signature' => $sig,
+            ),
+            'body' => $payload,
+        ));
+        $order->update_meta_data('_pytracking_sent', 1);
+        $order->save_meta_data();
+    }
+}
+
+new Pytracking_WooCommerce();

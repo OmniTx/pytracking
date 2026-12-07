@@ -49,7 +49,7 @@ class FakeTenants:
         return destination_id if self.persist else None
 
     def get_tenant(self, tenant_id):
-        return {"id": 1, "slug": "herbsworld", "name": "HerbsWorld",
+        return {"id": 1, "slug": "example", "name": "Example Store",
                 "status": "active", "created_at": None}
 
 

@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Route-surface tests for the deployed receiver.
+"""Route-surface tests for the receiver.
 
 Everything runs offline; the receiver's validation is covered in
 tests/test_receiver.py.
 
-The diagnostic routes (/diag/db, /diag/outbound) were removed before Phase 2
-because they leaked database and egress status on a public URL (decision D23).
-These tests assert they stay gone.
+Legacy diagnostic routes (/diag/db, /diag/outbound) were removed because they
+exposed database and egress status on a public URL. These tests assert they
+stay gone.
 """
 
 import os

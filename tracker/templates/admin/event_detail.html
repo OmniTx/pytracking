@@ -2,44 +2,83 @@
 {# SPDX-License-Identifier: Apache-2.0 #}
 {% block title %}Event · pytracking{% endblock %}
 {% block body %}
-<p><a href="{{ url_for('admin.events', tenant=tenant.id if tenant else None) }}">← Events</a></p>
-<h1>{{ event.name }}</h1>
-<p class="muted">{{ event.received_at }} · event id <code>{{ event.event_id }}</code></p>
-
-<div class="panel">
-  <h2>Request</h2>
-  <dl class="kv">
-    <dt>Origin</dt><dd>{{ event.source_origin or '—' }}</dd>
-    <dt>User agent</dt><dd>{{ user_agent }}</dd>
-    <dt>Client IP</dt><dd><code>{{ ip_hash }}</code> <span class="hint">HMAC, never the raw address</span></dd>
-    <dt>Consent</dt><dd>{{ event.consent_state if event.consent_state is not none else '—' }}</dd>
-  </dl>
+<p><a href="{{ url_for('admin.events', tenant=tenant.id if tenant else None) }}">&larr; Back to Events</a></p>
+<div class="page-head">
+  <div>
+    <h1>{{ event.name }}</h1>
+    <p class="subtitle">{{ event.received_at }} · <code>{{ event.event_id }}</code></p>
+  </div>
 </div>
 
-<div class="panel">
-  <h2>Payload</h2>
-  <p class="hint">Hashes are truncated for comparison only; tokens are removed.</p>
-  <pre class="payload">{{ payload }}</pre>
-</div>
+<div class="grid-2">
+  <div class="panel">
+    <h2>Request metadata</h2>
+    <dl class="kv">
+      <dt>Origin / Source</dt><dd>{{ event.source_origin or '—' }}</dd>
+      <dt>User agent</dt><dd>{{ user_agent }}</dd>
+      <dt>Client IP hash</dt><dd><code>{{ ip_hash }}</code> <span class="hint">HMAC digest</span></dd>
+      <dt>Consent state</dt><dd>{{ event.consent_state if event.consent_state is not none else '—' }}</dd>
+    </dl>
+  </div>
 
-<div class="panel">
-  <h2>Deliveries</h2>
-  <table class="table">
-    <thead><tr><th>Destination</th><th>Status</th><th>Attempts</th>
-               <th>Code</th><th>Error</th></tr></thead>
-    <tbody>
-      {% for d in deliveries %}
-      <tr>
-        <td>{{ d.destination_type or d.destination_id }}</td>
-        <td><span class="pill pill-{{ d.status }}">{{ d.status }}</span></td>
-        <td>{{ d.attempts }}</td>
-        <td>{{ d.last_status_code or '—' }}</td>
-        <td class="muted">{{ d.last_error or '—' }}</td>
-      </tr>
-      {% else %}
-      <tr><td colspan="5" class="empty">No deliveries yet.</td></tr>
+  <div class="panel">
+    <h2>Match keys present</h2>
+    <div style="display:flex;flex-wrap:wrap;gap:.5rem">
+      {% for label, present in match_keys %}
+      <span class="pill {{ 'pill-active' if present else 'pill-disabled' }}">
+        {{ '✓' if present else '·' }} {{ label }}
+      </span>
       {% endfor %}
-    </tbody>
-  </table>
+    </div>
+    <p class="hint" style="margin-top:.85rem">Missing match keys are enriched automatically before delivery if a stitched <code>_pt_id</code> profile exists.</p>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-head">
+    <h2>What data went to what destination</h2>
+    <span class="muted">Per-destination hits, misses, and exact mapped payload</span>
+  </div>
+  {% if destination_previews %}
+    {% for item in destination_previews %}
+    {% set d = item.delivery %}
+    <div style="border:1px solid var(--border);border-radius:var(--radius-sm);padding:.85rem 1rem;margin-bottom:.75rem">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap">
+        <div style="display:flex;align-items:center;gap:.5rem">
+          <span class="pill pill-{{ d.destination_type or 'disabled' }}">{{ d.destination_type or d.destination_id }}</span>
+          {% if item.destination_name %}<strong>{{ item.destination_name }}</strong>{% endif %}
+          <span class="pill pill-{{ d.status }}">
+            {% if d.status == 'delivered' %}HIT (delivered){% elif d.status == 'dead' %}MISS (dead){% else %}{{ d.status }}{% endif %}
+          </span>
+        </div>
+        <div class="muted" style="font-size:12.5px">
+          Attempts: {{ d.attempts }} · HTTP: {{ d.last_status_code or '—' }}{% if d.delivered_at %} · Delivered: {{ d.delivered_at }}{% endif %}
+        </div>
+      </div>
+      {% if d.last_error %}
+      <p class="warn" style="margin:.45rem 0 0;font-size:12.5px">Error: {{ d.last_error }}</p>
+      {% endif %}
+      {% if item.mapped_payload %}
+      <details style="margin-top:.55rem">
+        <summary style="cursor:pointer;font-size:12.5px;color:var(--accent)">View data mapped for {{ d.destination_type or d.destination_id }}</summary>
+        <pre class="payload" style="margin-top:.5rem">{{ item.mapped_payload }}</pre>
+      </details>
+      {% endif %}
+    </div>
+    {% endfor %}
+  {% else %}
+    <p class="empty">No deliveries recorded for this event yet (will be created on next forwarder run).</p>
+  {% endif %}
+</div>
+
+<div class="panel">
+  <div class="panel-head">
+    <h2>Ingested payload (masked)</h2>
+    <span class="muted">Hashes truncated; write keys removed</span>
+  </div>
+  <div class="code-block">
+    <button class="copy-btn" type="button" data-copy-target="event-json">Copy</button>
+    <pre class="payload" id="event-json">{{ payload }}</pre>
+  </div>
 </div>
 {% endblock %}

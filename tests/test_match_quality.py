@@ -4,9 +4,9 @@
 Two things here are security-relevant and get most of the attention:
 
 * a server key must be rejected unless the HMAC is right *and* the timestamp is
-  fresh, because it bypasses the origin check entirely (D36);
+  fresh, because it bypasses the origin check entirely;
 * a denied consent signal must stop the send, without turning into an error
-  that would be retried forever (D37).
+  that would be retried forever.
 """
 
 import hashlib
@@ -360,9 +360,9 @@ class StoredEventPathTests(unittest.TestCase):
         None,
         '{"user_data":{"em":"' + "a" * 64 + '"},"custom_data":'
         '{"value":49.99,"currency":"USD"},'
-        '"source":{"url":"https://herbsworld.net/thanks"}}',
+        '"source":{"url":"https://example.com/thanks"}}',
         "Mozilla/5.0 (iPhone)",
-        "https://herbsworld.net",
+        "https://example.com",
         None,
         "203.0.113.42",
         '{"ad_user_data":"granted"}',

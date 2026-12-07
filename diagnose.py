@@ -26,6 +26,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
+from tracker.env import load_env  # noqa: E402
+
+load_env()
+
 SECRET_ENV = {"DB_PASSWORD", "PYTRACKING_IP_SALT"}
 SHOWN_ENV = ["DB_HOST", "DB_NAME", "DB_USER", "DB_PASSWORD", "PYTRACKING_IP_SALT"]
 
@@ -271,7 +275,7 @@ def _exercise_receiver(password):
             response = client.post(
                 "/api/v2/ev",
                 json=payload,
-                headers={"Origin": "https://my.herbsworld.net"},
+                headers={"Origin": "https://example.com"},
             )
             _field(label, "HTTP {0}".format(response.status_code))
         except Exception as exc:
@@ -435,19 +439,22 @@ def _report_queue(connection, tables):
 
 
 def _report_http_probe():
-    """Probe the site through the public URL and directly on the loopback.
+    """Probe the site through the configured public URL and loopback.
 
-    The public probe goes out through Cloudflare, which is a separate hop that
-    can answer 404/200 on its own. Hitting 127.0.0.1 with the Host header set
-    asks the origin web server directly: if Flask answers there but not in
-    public, the problem is in front of the origin, not in Passenger.
+    Set ``PYTRACKING_BASE_URL`` (or ``SMOKE_DOMAIN``) to check a live domain.
+    Hitting 127.0.0.1 with the Host header asks the origin web server directly:
+    if Flask answers there but not in public, the issue is in front of the
+    origin, not in Passenger.
     """
     print("\n--- live http probe (from this server) ---")
     import ssl
     import urllib.error
     import urllib.request
 
-    domain = os.environ.get("SMOKE_DOMAIN", "https://my.herbsworld.net")
+    domain = os.environ.get("PYTRACKING_BASE_URL") or os.environ.get("SMOKE_DOMAIN")
+    if not domain:
+        print("Skipped (set PYTRACKING_BASE_URL to probe a live URL).")
+        return
     host = domain.split("://", 1)[-1].split("/")[0]
 
     def show(label, url, headers=None, context=None):
@@ -476,7 +483,7 @@ def _report_http_probe():
 
     show("public /healthz", domain.rstrip("/") + "/healthz")
 
-    # Direct to the origin, bypassing Cloudflare. Host header selects the vhost.
+    # Direct to the origin, bypassing upstream proxies. Host header selects the vhost.
     show(
         "loopback http://127.0.0.1/healthz",
         "http://127.0.0.1/healthz",
@@ -491,10 +498,6 @@ def _report_http_probe():
         headers={"Host": host},
         context=insecure,
     )
-
-    # Control: a vhost known to run a Python app on this host.
-    show("control crawler.herbsworld.net/healthz",
-         "https://crawler.herbsworld.net/healthz")
 
 
 def _mysql_hint(exc):

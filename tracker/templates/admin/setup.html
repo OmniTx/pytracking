@@ -2,10 +2,9 @@
 {# SPDX-License-Identifier: Apache-2.0 #}
 {% block title %}Setup · pytracking{% endblock %}
 {% block body %}
-<div class="panel narrow">
-  <h1>First-time setup</h1>
-  <p class="muted">Creates the tenant, its first write key and origin, and a
-    super-admin account. Nothing here is stored in plaintext after this page.</p>
+<div class="panel narrow" style="max-width:34rem">
+  <h1 style="margin-bottom:.35rem">First-time setup</h1>
+  <p class="subtitle" style="margin-bottom:1.1rem">Creates your super-admin account, first tenant, write key, and allowed origin.</p>
   {% if blocked %}<div class="notice notice-error">{{ blocked }}</div>{% endif %}
   {% if error %}<div class="notice notice-error">{{ error }}</div>{% endif %}
   {% if existing %}
@@ -23,22 +22,22 @@
     <input id="email" name="email" type="email" value="{{ form.email }}" required>
     <label for="password">Password</label>
     <input id="password" name="password" type="password" required>
-    <p class="hint">At least 12 characters, mixed case, one digit.</p>
+    <p class="hint">At least 12 characters, mixed case, and one digit.</p>
     <label for="password_confirm">Confirm password</label>
     <input id="password_confirm" name="password_confirm" type="password" required>
 
-    <h2>Tenant</h2>
+    <h2 style="margin-top:1.25rem;margin-bottom:.25rem">First Tenant</h2>
     <label for="tenant_name">Name</label>
     <input id="tenant_name" name="tenant_name" value="{{ form.tenant_name }}"
-           placeholder="Herbs World">
+           placeholder="Example Store">
     <label for="tenant_slug">Slug</label>
     <input id="tenant_slug" name="tenant_slug" value="{{ form.tenant_slug }}"
-           placeholder="herbsworld" required>
+           placeholder="example" required>
     <label for="origin">Allowed origin</label>
     <input id="origin" name="origin" value="{{ form.origin }}"
-           placeholder="https://herbsworld.net">
-    <p class="hint">Exact scheme, host and port. No trailing slash.</p>
-    <button class="btn" type="submit">Create</button>
+           placeholder="https://example.com">
+    <p class="hint">Exact scheme, host, and port with no trailing slash.</p>
+    <button class="btn" type="submit" style="width:100%;margin-top:1.25rem">Complete setup</button>
   </form>
   {% endif %}
 </div>

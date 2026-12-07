@@ -39,8 +39,8 @@ class GA4Adapter(Adapter):
             return None
         data = user_data(event)
         # GA4 keys everything on a client_id. A first-party identity cookie is
-        # the best source (D38); fall back to the Meta browser id, then the
-        # event id, so repeats stay consistent.
+        # the best source; fall back to the Meta browser id, then the event id,
+        # so repeats stay consistent.
         client_id = (
             data.get("client_id")
             or event.get("client_id")

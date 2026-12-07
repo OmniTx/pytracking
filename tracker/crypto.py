@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Fernet encryption for destination credentials (decision D26).
+"""Fernet encryption for destination credentials.
 
-plan.md line 7 asks for secrets encrypted at rest with a key from an
-environment variable. ``destinations.config_json`` holds provider tokens, so
-the whole config blob is encrypted into ``config_enc`` and the plaintext
-column is left NULL.
+Secrets are encrypted at rest with a key from ``PYTRACKING_SECRET_KEY``.
+``destinations.config_json`` holds provider tokens, so the config blob is
+encrypted into ``config_enc`` and the plaintext column is left NULL.
 
 Decrypting degrades gracefully: if the key is missing or the value cannot be
 decrypted (key rotated without re-encrypting), the forwarder treats the

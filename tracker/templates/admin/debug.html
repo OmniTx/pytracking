@@ -1,0 +1,138 @@
+{% extends "admin/base.html" %}
+{# SPDX-License-Identifier: Apache-2.0 #}
+{% block title %}Live Debugger · pytracking{% endblock %}
+{% block body %}
+<div class="page-head">
+  <div>
+    <h1>Live Debugger</h1>
+    <p class="subtitle">Preview destination mappings, send live test events, and inspect recent hits, misses, and debug logs.</p>
+  </div>
+  <div class="actions">
+    <a class="btn btn-ghost" href="{{ url_for('admin.debug', tenant=tenant.id if tenant else None) }}">Refresh</a>
+  </div>
+</div>
+
+<div class="grid-2">
+  <div class="panel">
+    <h2>Test Event &amp; Payload Simulator</h2>
+    <p class="hint">Preview mapped payloads locally or send a real test event directly to every active destination.</p>
+    <form method="post" class="filters">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {% if tenant %}
+        <input type="hidden" name="tenant" value="{{ tenant.id }}">
+      {% elif tenants %}
+        <select name="tenant" required>
+          {% for t in tenants %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}
+        </select>
+      {% endif %}
+      <select name="event_name">
+        <option value="page_view">page_view</option>
+        <option value="view_item">view_item</option>
+        <option value="add_to_cart">add_to_cart</option>
+        <option value="checkout">checkout</option>
+        <option value="purchase" selected>purchase</option>
+      </select>
+      <button class="btn btn-ghost" type="submit" name="mode" value="preview">Preview mapped payloads</button>
+      <button class="btn" type="submit" name="mode" value="send">Send live test event</button>
+    </form>
+
+    {% if live_results is not none %}
+      {% for item in live_results %}
+      <div style="margin-top:1rem;border:1px solid var(--border);border-radius:var(--radius-sm);padding:.75rem">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin-bottom:.45rem">
+          <div>
+            <span class="pill pill-{{ item.type }}">{{ item.type }}</span>
+            <strong>{{ item.name }}</strong>
+          </div>
+          <div>
+            <span class="pill pill-{{ 'delivered' if item.verdict == 'success' else ('suppressed' if item.verdict == 'suppressed' else 'dead') }}">{{ item.verdict }}</span>
+            {% if item.status_code %}<code>HTTP {{ item.status_code }}</code>{% endif %}
+          </div>
+        </div>
+        <p class="hint" style="margin:.25rem 0">Provider response: <code>{{ item.response }}</code></p>
+        <details>
+          <summary style="cursor:pointer;font-size:12px;color:var(--accent)">Payload sent</summary>
+          <pre class="payload" style="margin-top:.4rem">{{ item.payload }}</pre>
+        </details>
+      </div>
+      {% else %}
+      <p class="empty">No active destinations configured for this tenant.</p>
+      {% endfor %}
+    {% endif %}
+
+    {% if sim_result is not none %}
+      {% for item in sim_result %}
+      <div style="margin-top:1rem">
+        <div style="margin-bottom:.35rem">
+          <span class="pill pill-{{ item.type }}">{{ item.type }}</span>
+          <strong>{{ item.name }}</strong>
+        </div>
+        <pre class="payload">{{ item.payload }}</pre>
+      </div>
+      {% else %}
+      <p class="empty">No active destinations to preview for this tenant.</p>
+      {% endfor %}
+    {% endif %}
+  </div>
+
+  <div class="panel">
+    <div class="panel-head">
+      <h2>Debug Log Tail</h2>
+      <span class="pill {{ 'pill-active' if debug_enabled else 'pill-disabled' }}">
+        PYTRACKING_DEBUG={{ '1' if debug_enabled else 'unset' }}
+      </span>
+    </div>
+    {% if log_lines %}
+    <pre class="payload" style="max-height:24rem;overflow-y:auto">{{ log_lines|join('\n') }}</pre>
+    {% else %}
+    <p class="empty">No entries in <code>pytracking-debug.log</code>. Set <code>PYTRACKING_DEBUG=1</code> to log silent-reject reasons and tracebacks.</p>
+    {% endif %}
+  </div>
+</div>
+
+<div class="grid-2">
+  <div class="panel">
+    <h2>Recent Incoming Events</h2>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>Name</th><th>Event id</th><th>Match keys</th><th>Origin</th></tr></thead>
+        <tbody>
+          {% for ev in recent_events %}
+          <tr>
+            <td><span class="pill">{{ ev.name }}</span></td>
+            <td><a href="{{ url_for('admin.event_detail', event_id=ev.id, tenant=tenant.id if tenant else None) }}"><code>{{ ev.event_id }}</code></a></td>
+            <td>
+              {% for b in ev.match_badges %}<span class="pill pill-active">{{ b }}</span> {% else %}<span class="muted">none</span>{% endfor %}
+            </td>
+            <td class="muted">{{ ev.source_origin or '—' }}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="4" class="empty">No events yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Recent Outbound Deliveries</h2>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>Dest</th><th>Status</th><th>Code</th><th>Error</th></tr></thead>
+        <tbody>
+          {% for d in recent_deliveries %}
+          <tr>
+            <td><span class="pill pill-{{ d.destination_type or 'disabled' }}">{{ d.destination_type or d.destination_id }}</span></td>
+            <td><span class="pill pill-{{ d.status }}">{{ d.status }}</span></td>
+            <td>{{ d.last_status_code or '—' }}</td>
+            <td class="muted">{{ (d.last_error or '—')[:80] }}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="4" class="empty">No deliveries yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

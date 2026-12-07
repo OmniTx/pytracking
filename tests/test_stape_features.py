@@ -1,0 +1,360 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for Stape-style features: webhooks, stealth loader, geo, stitching, rules, and UI."""
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+import sys
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import passenger_wsgi
+from tracker import webhooks
+from tracker.adapters.base import Adapter, SUCCESS
+from tracker.forwarder import Forwarder
+from tests.test_admin_screens import FakeAdmin, FakeTenants, TENANT_A, TENANT_B, user
+from tests.test_receiver import DB_ENV, _Conn
+
+
+class WebhookTests(unittest.TestCase):
+    def setUp(self):
+        self.client = passenger_wsgi.application.test_client()
+        self.env = patch.dict(os.environ, DB_ENV)
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def _patch_conn(self, conn):
+        p = patch.object(passenger_wsgi.pymysql, "connect", return_value=conn)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_shopify_webhook_verifies_hmac_and_hashes_pii(self):
+        secret = "shopify-secret-xyz"
+        payload = json.dumps({
+            "id": 987654,
+            "order_number": 1042,
+            "total_price": "79.50",
+            "currency": "usd",
+            "email": "Buyer@Example.com",
+            "billing_address": {
+                "phone": "+1 (555) 123-4567",
+                "country_code": "US",
+                "city": "Austin",
+            },
+        }).encode("utf-8")
+        sig = base64.b64encode(
+            hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).digest()
+        ).decode("ascii")
+
+        conn = _Conn()
+        conn.key_row = (5, 1, "server", secret)
+        self._patch_conn(conn)
+
+        resp = self.client.post(
+            "/api/v2/wh/shopify?wk=sk_shop",
+            data=payload,
+            content_type="application/json",
+            headers={
+                "X-Shopify-Hmac-Sha256": sig,
+                "X-Shopify-Topic": "orders/paid",
+            },
+        )
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(len(conn.events), 1)
+        sql, params = conn.events[0]
+        self.assertEqual(params[0], 5)
+        self.assertEqual(params[1], "shopify-987654")
+        self.assertEqual(params[2], "purchase")
+        self.assertEqual(params[7], "webhook:shopify")
+        stored = json.loads(params[3])
+        self.assertNotIn("Buyer@Example.com", params[3])
+        self.assertEqual(
+            stored["user_data"]["em"],
+            hashlib.sha256(b"buyer@example.com").hexdigest(),
+        )
+        self.assertEqual(
+            stored["user_data"]["ph"],
+            hashlib.sha256(b"+15551234567").hexdigest(),
+        )
+        self.assertEqual(stored["custom_data"]["value"], 79.5)
+
+    def test_stripe_webhook_verifies_timestamp_and_signature(self):
+        secret = "whsec_test"
+        ts = str(int(time.time()))
+        body = json.dumps({
+            "id": "evt_123",
+            "type": "checkout.session.completed",
+            "data": {
+                "object": {
+                    "id": "cs_123",
+                    "amount_total": 4999,
+                    "currency": "eur",
+                    "customer_details": {
+                        "email": "stripe@example.com",
+                    },
+                }
+            },
+        }).encode("utf-8")
+        v1 = hmac.new(
+            secret.encode("utf-8"),
+            f"{ts}.".encode("utf-8") + body,
+            hashlib.sha256,
+        ).hexdigest()
+
+        conn = _Conn()
+        conn.key_row = (2, 1, "server", secret)
+        self._patch_conn(conn)
+
+        resp = self.client.post(
+            "/api/v2/wh/stripe?wk=sk_stripe",
+            data=body,
+            content_type="application/json",
+            headers={"Stripe-Signature": f"t={ts},v1={v1}"},
+        )
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(len(conn.events), 1)
+        stored = json.loads(conn.events[0][1][3])
+        self.assertEqual(stored["custom_data"]["value"], 49.99)
+        self.assertEqual(stored["custom_data"]["currency"], "EUR")
+
+    def test_browser_key_cannot_authenticate_webhook(self):
+        conn = _Conn()
+        conn.key_row = (1, 1, "browser", None)
+        self._patch_conn(conn)
+
+        resp = self.client.post(
+            "/api/v2/wh/shopify?wk=wk_browser",
+            data=b'{"id": 1}',
+            content_type="application/json",
+            headers={"X-Shopify-Hmac-Sha256": "invalid"},
+        )
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(conn.events, [])
+
+    def test_woocommerce_signature_mismatch_writes_nothing(self):
+        conn = _Conn()
+        conn.key_row = (1, 1, "server", "wc-secret")
+        self._patch_conn(conn)
+
+        resp = self.client.post(
+            "/api/v2/wh/woocommerce?wk=sk_wc",
+            data=b'{"id": 55, "total": "10.00"}',
+            content_type="application/json",
+            headers={"X-WC-Webhook-Signature": "wrong"},
+        )
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(conn.events, [])
+
+
+class StealthLoaderAndGeoTests(unittest.TestCase):
+    def setUp(self):
+        self.client = passenger_wsgi.application.test_client()
+        self.env = patch.dict(os.environ, DB_ENV)
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def test_stealth_sdk_routes_return_javascript(self):
+        for path in ("/sdk.js", "/m/sdk.js"):
+            with self.subTest(path=path):
+                resp = self.client.get(path)
+                self.assertEqual(resp.status_code, 200)
+                self.assertIn("javascript", resp.content_type)
+                self.assertIn(b"pytracking", resp.data)
+
+    def test_stealth_collect_route_and_geo_enrichment(self):
+        conn = _Conn()
+        conn.key_row = (1, 1)
+        conn.origins = ["https://shop.example.com"]
+        with patch.object(passenger_wsgi.pymysql, "connect", return_value=conn):
+            resp = self.client.post(
+                "/c/ev",
+                data=json.dumps({
+                    "wk": "wk_live",
+                    "event_id": "geo-1",
+                    "name": "page_view",
+                    "user_data": {},
+                }),
+                content_type="text/plain;charset=UTF-8",
+                headers={
+                    "Origin": "https://shop.example.com",
+                    "CF-IPCountry": "US",
+                    "CF-IPCity": "New York",
+                    "CF-Region": "NY",
+                },
+            )
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(len(conn.events), 1)
+        stored = json.loads(conn.events[0][1][3])
+        self.assertEqual(stored["user_data"]["country"], "us")
+        self.assertEqual(stored["user_data"]["ct"], "new york")
+        self.assertEqual(stored["user_data"]["st"], "ny")
+
+
+class _FakeAdapter(Adapter):
+    type = "fake"
+    seen = []
+
+    def map(self, event):
+        _FakeAdapter.seen.append((event["name"], dict(event["payload"].get("user_data") or {})))
+        return {"name": event["name"]}
+
+    def send(self, payload):
+        return 200, "ok"
+
+
+class _RuleStore:
+    def __init__(self, event, dest_config):
+        self.event = event
+        self.dest_config = dest_config
+        self.outcomes = []
+
+    def materialise(self, limit):
+        return 0
+
+    def claim(self, limit, lock_seconds):
+        return "tok", [{"id": 1, "tenant_id": 1, "event_row_id": 1, "destination_id": 1, "attempts": 1}]
+
+    def load_event(self, event_row_id):
+        return self.event
+
+    def load_destination(self, destination_id):
+        return {"id": 1, "tenant_id": 1, "type": "fake", "config": self.dest_config}
+
+    def stitch_visitor_profile(self, tenant_id, event):
+        ud = event["payload"].setdefault("user_data", {})
+        if ud.get("client_id") == "pt_123" and not ud.get("em"):
+            ud["em"] = "stitched_email_hash"
+
+    def mark_delivered(self, delivery_id, status_code):
+        self.outcomes.append(("delivered", status_code))
+
+    def mark_suppressed(self, delivery_id, reason):
+        self.outcomes.append(("suppressed", reason))
+
+    def mark_retry(self, *args):
+        self.outcomes.append(("retry", args))
+
+    def mark_dead(self, *args):
+        self.outcomes.append(("dead", args))
+
+
+class ForwarderRoutingTests(unittest.TestCase):
+    def test_event_filter_suppresses_non_matching_events(self):
+        _FakeAdapter.seen = []
+        store = _RuleStore(
+            {"row_id": 1, "name": "page_view", "payload": {"user_data": {}}, "consent_state": 1},
+            {"event_filter": "purchase,checkout"},
+        )
+        summary = Forwarder(store, adapter_getter=lambda _: _FakeAdapter).run_once()
+        self.assertEqual(summary["suppressed"], 1)
+        self.assertEqual(_FakeAdapter.seen, [])
+
+    def test_event_map_and_visitor_stitching(self):
+        _FakeAdapter.seen = []
+        store = _RuleStore(
+            {"row_id": 1, "name": "signup", "payload": {"user_data": {"client_id": "pt_123"}}, "consent_state": 1},
+            {"event_filter": "!page_view", "event_map": '{"signup":"CompleteRegistration"}'},
+        )
+        summary = Forwarder(store, adapter_getter=lambda _: _FakeAdapter).run_once()
+        self.assertEqual(summary["delivered"], 1)
+        self.assertEqual(_FakeAdapter.seen[0][0], "CompleteRegistration")
+        self.assertEqual(_FakeAdapter.seen[0][1]["em"], "stitched_email_hash")
+
+
+class StapeAdminScreensTests(unittest.TestCase):
+    def setUp(self):
+        self.admin = FakeAdmin()
+        self.tenants = FakeTenants()
+        self.stores = type("S", (), {"admin": self.admin, "tenants": self.tenants})()
+        p = patch("tracker.admin.get_stores", return_value=self.stores)
+        p.start()
+        self.addCleanup(p.stop)
+        env = patch.dict(os.environ, {
+            "PYTRACKING_SESSION_SECRET": "s" * 40,
+            "PYTRACKING_IP_SALT": "salt",
+        })
+        env.start()
+        self.addCleanup(env.stop)
+        self.app = passenger_wsgi.application
+        self.app.config["TESTING"] = True
+        self.client = self.app.test_client()
+        with self.client.session_transaction() as sess:
+            sess["uid"] = 1
+            sess["csrf"] = "test-csrf"
+
+    def test_overview_renders_emq_panel(self):
+        body = self.client.get("/admin/").get_data(as_text=True)
+        self.assertIn("Event Match Quality", body)
+
+    def test_debug_simulator_and_system_health_render(self):
+        self.assertEqual(self.client.get("/admin/debug").status_code, 200)
+        resp = self.client.post("/admin/debug", data={
+            "csrf_token": "test-csrf",
+            "event_name": "purchase",
+        })
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("Purchase", resp.get_data(as_text=True))
+        sys_resp = self.client.get("/admin/system")
+        self.assertEqual(sys_resp.status_code, 200)
+        self.assertIn("System Health", sys_resp.get_data(as_text=True))
+
+    def test_events_search_filters_by_query(self):
+        body = self.client.get("/admin/events?q=e-a").get_data(as_text=True)
+        self.assertIn("e-a", body)
+
+    def test_woocommerce_plugin_download_requires_login_and_serves_php(self):
+        resp = self.client.get("/admin/settings/woocommerce-plugin.php")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn(b"Pytracking_WooCommerce", resp.data)
+
+    def test_event_detail_shows_per_destination_mapped_payload(self):
+        body = self.client.get("/admin/events/1").get_data(as_text=True)
+        self.assertIn("What data went to what destination", body)
+        self.assertIn("PageView", body)
+        self.assertNotIn("tok-a", body)
+
+    def test_debug_send_live_test_event(self):
+        with patch("tracker.adapters.meta.MetaAdapter.deliver",
+                   return_value=(200, '{"events_received":1}', SUCCESS)):
+            resp = self.client.post("/admin/debug", data={
+                "csrf_token": "test-csrf",
+                "event_name": "purchase",
+                "mode": "send",
+            })
+        self.assertEqual(resp.status_code, 200)
+        text = resp.get_data(as_text=True)
+        self.assertIn("events_received", text)
+        self.assertIn("HTTP 200", text)
+
+    def test_woocommerce_webhook_maps_names_and_items(self):
+        body = {
+            "id": 42,
+            "number": "1042",
+            "total": "99.00",
+            "currency": "USD",
+            "billing": {
+                "email": "woo@example.com",
+                "first_name": "Ada",
+                "last_name": "Lovelace",
+            },
+            "line_items": [
+                {"sku": "SKU-1", "name": "Widget", "quantity": 2, "price": "49.50"},
+            ],
+        }
+        norm = webhooks.normalize_webhook("woocommerce", body)
+        self.assertEqual(norm["event_id"], "wc-42")
+        self.assertEqual(norm["payload"]["user_data"]["fn"],
+                         hashlib.sha256(b"ada").hexdigest())
+        self.assertEqual(norm["payload"]["user_data"]["ln"],
+                         hashlib.sha256(b"lovelace").hexdigest())
+        self.assertEqual(norm["payload"]["custom_data"]["items"][0]["item_id"], "SKU-1")
+
+
+if __name__ == "__main__":
+    unittest.main()

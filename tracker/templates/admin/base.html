@@ -4,43 +4,119 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}pytracking admin{% endblock %}</title>
+<title>{% block title %}pytracking{% endblock %}</title>
 <link rel="stylesheet" href="{{ url_for('static', filename='admin.css') }}">
 <script src="{{ url_for('static', filename='htmx.min.js') }}" defer></script>
 </head>
 <body>
-<header class="shell-header">
-  <a class="brand" href="{{ url_for('admin.overview') }}">pytracking</a>
-  {% if user %}
-  <nav class="shell-nav">
-    <a href="{{ url_for('admin.overview') }}">Overview</a>
-    <a href="{{ url_for('admin.events') }}">Events</a>
-    <a href="{{ url_for('admin.destinations') }}">Destinations</a>
-    <a href="{{ url_for('admin.deliveries') }}">Deliveries</a>
-    <a href="{{ url_for('admin.settings') }}">Settings</a>
-    {% if super_admin %}<a href="{{ url_for('admin.opinions') }}">Audit log</a>{% endif %}
-  </nav>
-  <form method="post" action="{{ url_for('admin.logout') }}" class="inline">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <span class="who">{{ user.email }}</span>
-    <button class="btn btn-ghost" type="submit">Sign out</button>
-  </form>
-  {% endif %}
-</header>
+{% if user %}
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar">
+    <a class="sidebar-brand" href="{{ url_for('admin.overview') }}">
+      <span class="brand-mark">pt</span>
+      <span>pytracking</span>
+    </a>
 
-<main class="shell-main">
+    <nav class="sidebar-nav">
+      <div class="nav-section">Monitor</div>
+      <a class="nav-link {% if request.endpoint == 'admin.overview' %}active{% endif %}"
+         href="{{ url_for('admin.overview', tenant=tenant.id if tenant else None) }}">Overview</a>
+      <a class="nav-link {% if request.endpoint in ('admin.events', 'admin.event_detail') %}active{% endif %}"
+         href="{{ url_for('admin.events', tenant=tenant.id if tenant else None) }}">Events</a>
+      <a class="nav-link {% if request.endpoint == 'admin.deliveries' %}active{% endif %}"
+         href="{{ url_for('admin.deliveries', tenant=tenant.id if tenant else None) }}">Deliveries</a>
+      <a class="nav-link {% if request.endpoint == 'admin.debug' %}active{% endif %}"
+         href="{{ url_for('admin.debug', tenant=tenant.id if tenant else None) }}">Live Debugger</a>
+
+      <div class="nav-section">Configure</div>
+      <a class="nav-link {% if request.endpoint in ('admin.destinations', 'admin.destination_form') %}active{% endif %}"
+         href="{{ url_for('admin.destinations', tenant=tenant.id if tenant else None) }}">Destinations</a>
+      <a class="nav-link {% if request.endpoint == 'admin.settings' %}active{% endif %}"
+         href="{{ url_for('admin.settings', tenant=tenant.id if tenant else None) }}">Sources &amp; SDK</a>
+
+      <div class="nav-section">System</div>
+      <a class="nav-link {% if request.endpoint == 'admin.system_health' %}active{% endif %}"
+         href="{{ url_for('admin.system_health', tenant=tenant.id if tenant else None) }}">System Health</a>
+      {% if super_admin %}
+      <a class="nav-link {% if request.endpoint == 'admin.opinions' %}active{% endif %}"
+         href="{{ url_for('admin.opinions') }}">Audit Log</a>
+      {% endif %}
+    </nav>
+
+    <div class="sidebar-footer">
+      <div class="sidebar-user" title="{{ user.email }}">{{ user.email }}</div>
+      <form method="post" action="{{ url_for('admin.logout') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-ghost btn-sm" type="submit" style="width:100%">Sign out</button>
+      </form>
+    </div>
+  </aside>
+
+  <div class="workspace">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="nav-toggle" type="button" onclick="document.getElementById('sidebar').classList.toggle('open')">Menu</button>
+        {% if tenant %}
+          <span class="pill pill-active">{{ tenant.name }} ({{ tenant.slug }})</span>
+        {% elif super_admin %}
+          <span class="pill">All tenants</span>
+        {% endif %}
+      </div>
+      <div class="topbar-right">
+        <span class="pill pill-success">Receiver Online</span>
+      </div>
+    </header>
+
+    <main class="shell-main">
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+          {% for category, message in messages %}
+            <div class="notice notice-{{ category or 'info' }}">{{ message }}</div>
+          {% endfor %}
+        {% endif %}
+      {% endwith %}
+{% else %}
+<div class="auth-wrap">
+  <div class="auth-brand">
+    <span class="brand-mark">pt</span>
+    <span>pytracking</span>
+  </div>
   {% with messages = get_flashed_messages(with_categories=true) %}
     {% if messages %}
       {% for category, message in messages %}
-        <div class="notice notice-{{ category or 'info' }}">{{ message }}</div>
+        <div class="notice notice-{{ category or 'info' }}" style="max-width:28rem;margin:0 auto 1rem;width:100%">{{ message }}</div>
       {% endfor %}
     {% endif %}
   {% endwith %}
-  {% block body %}{% endblock %}
-</main>
+{% endif %}
 
-<footer class="shell-footer">
-  Phase 4 admin · <a href="https://github.com/OmniTx/pytracking">source</a>
-</footer>
+{% block body %}{% endblock %}
+
+{% if user %}
+    </main>
+
+    <footer class="shell-footer">
+      <span>pytracking · server-side conversion gateway</span>
+      <a href="https://github.com/OmniTx/pytracking">GitHub</a>
+    </footer>
+  </div>
+</div>
+{% else %}
+</div>
+{% endif %}
+
+<script>
+document.addEventListener("click", function (e) {
+  var btn = e.target.closest("[data-copy-target]");
+  if (!btn) return;
+  var el = document.getElementById(btn.getAttribute("data-copy-target"));
+  if (!el || !navigator.clipboard) return;
+  navigator.clipboard.writeText(el.textContent).then(function () {
+    var prev = btn.textContent;
+    btn.textContent = "Copied";
+    setTimeout(function () { btn.textContent = prev; }, 1400);
+  });
+});
+</script>
 </body>
 </html>

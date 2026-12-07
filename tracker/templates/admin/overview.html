@@ -2,7 +2,16 @@
 {# SPDX-License-Identifier: Apache-2.0 #}
 {% block title %}Overview · pytracking{% endblock %}
 {% block body %}
-<h1>Overview</h1>
+<div class="page-head">
+  <div>
+    <h1>Overview</h1>
+    <p class="subtitle">Server-side ingestion, match quality, and delivery health.</p>
+  </div>
+  <div class="actions">
+    <a class="btn btn-ghost" href="{{ url_for('admin.debug', tenant=tenant.id if tenant else None) }}">Live Debugger</a>
+    <a class="btn" href="{{ url_for('admin.destinations', tenant=tenant.id if tenant else None) }}">+ Add Destination</a>
+  </div>
+</div>
 
 {% if super_admin %}
 <div class="tabs">
@@ -20,54 +29,97 @@
     <div class="metric-value">{{ stats.events }}</div>
     <div class="metric-label">Events stored</div>
   </div>
-  {% for status in ['pending', 'delivered', 'dead'] %}
-  <div class="metric {% if status == 'dead' and stats.deliveries.get(status) %}metric-bad{% endif %}">
-    <div class="metric-value">{{ stats.deliveries.get(status, 0) }}</div>
-    <div class="metric-label">{{ status|capitalize }} deliveries</div>
+  <div class="metric metric-ok">
+    <div class="metric-value">{{ stats.success_rate }}%</div>
+    <div class="metric-label">Delivery success rate</div>
   </div>
-  {% endfor %}
+  <div class="metric">
+    <div class="metric-value">{{ stats.deliveries.get('pending', 0) }}</div>
+    <div class="metric-label">Pending deliveries</div>
+  </div>
+  <div class="metric {% if stats.deliveries.get('dead') %}metric-bad{% endif %}">
+    <div class="metric-value">{{ stats.deliveries.get('dead', 0) }}</div>
+    <div class="metric-label">Dead letters</div>
+  </div>
+  <div class="metric">
+    <div class="metric-value">{{ stats.visitor_profiles }}</div>
+    <div class="metric-label">Stitched visitor profiles</div>
+  </div>
 </div>
 
 <div class="panel">
-  <h2>Tenants</h2>
-  <table class="table">
-    <thead>
-      <tr><th>Tenant</th><th>Slug</th><th>Status</th><th>Events</th>
-          <th>Destinations</th></tr>
-    </thead>
-    <tbody>
-      {% for t in tenants %}
-      <tr>
-        <td><a href="{{ url_for('admin.overview', tenant=t.id) }}">{{ t.name }}</a></td>
-        <td><code>{{ t.slug }}</code></td>
-        <td><span class="pill pill-{{ t.status }}">{{ t.status }}</span></td>
-        <td>{{ t.event_count }}</td>
-        <td>{{ t.destination_count }}</td>
-      </tr>
-      {% else %}
-      <tr><td colspan="5" class="empty">No tenants yet.</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  <div class="panel-head">
+    <h2>Event Match Quality (EMQ)</h2>
+    <span class="muted">Coverage across {{ emq.total }} recent event{{ '' if emq.total == 1 else 's' }}</span>
+  </div>
+  <div class="emq-grid">
+    {% for key, label in [('em', 'Hashed Email (em)'), ('ph', 'Hashed Phone (ph)'), ('ua', 'User Agent'), ('fbp_fbc', 'Click / Browser IDs (fbp/fbc)'), ('client_id', 'First-party _pt_id'), ('geo', 'Geo (Country / City)')] %}
+    {% set pct = emq.pct.get(key, 0) %}
+    <div class="emq-item">
+      <div class="emq-row">
+        <span>{{ label }}</span>
+        <strong>{{ pct }}%</strong>
+      </div>
+      <div class="progress">
+        <div class="progress-fill {% if pct >= 70 %}good{% elif pct >= 30 %}warn{% endif %}" style="width: {{ pct }}%"></div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
 </div>
 
-{% if recent %}
-<div class="panel">
-  <h2>Recent events</h2>
-  <table class="table">
-    <thead><tr><th>When</th><th>Name</th><th>Event id</th><th>Origin</th></tr></thead>
-    <tbody>
-      {% for event in recent %}
-      <tr>
-        <td class="muted">{{ event.received_at }}</td>
-        <td>{{ event.name }}</td>
-        <td><a href="{{ url_for('admin.event_detail', event_id=event.id) }}"><code>{{ event.event_id }}</code></a></td>
-        <td class="muted">{{ event.source_origin }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  <p><a href="{{ url_for('admin.events', tenant=tenant.id if tenant else None) }}">All events →</a></p>
+<div class="grid-2">
+  <div class="panel">
+    <div class="panel-head">
+      <h2>Tenants</h2>
+      <a class="btn btn-ghost btn-sm" href="{{ url_for('admin.settings', tenant=tenant.id if tenant else (tenants[0].id if tenants else None)) }}">Keys &amp; SDK</a>
+    </div>
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr><th>Tenant</th><th>Slug</th><th>Status</th><th>Events</th><th>Destinations</th></tr>
+        </thead>
+        <tbody>
+          {% for t in tenants %}
+          <tr>
+            <td><a href="{{ url_for('admin.overview', tenant=t.id) }}">{{ t.name }}</a></td>
+            <td><code>{{ t.slug }}</code></td>
+            <td><span class="pill pill-{{ t.status }}">{{ t.status }}</span></td>
+            <td>{{ t.event_count }}</td>
+            <td>{{ t.destination_count }}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="5" class="empty">No tenants yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head">
+      <h2>Recent events</h2>
+      <a class="btn btn-ghost btn-sm" href="{{ url_for('admin.events', tenant=tenant.id if tenant else None) }}">All events &rarr;</a>
+    </div>
+    {% if recent %}
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>When</th><th>Name</th><th>Event id</th><th>Origin</th></tr></thead>
+        <tbody>
+          {% for event in recent %}
+          <tr>
+            <td class="muted">{{ event.received_at }}</td>
+            <td><span class="pill">{{ event.name }}</span></td>
+            <td><a href="{{ url_for('admin.event_detail', event_id=event.id) }}"><code>{{ event.event_id }}</code></a></td>
+            <td class="muted">{{ event.source_origin or '—' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="empty">No events captured yet.</p>
+    {% endif %}
+  </div>
 </div>
-{% endif %}
 {% endblock %}

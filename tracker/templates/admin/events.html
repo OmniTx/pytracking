@@ -2,54 +2,80 @@
 {# SPDX-License-Identifier: Apache-2.0 #}
 {% block title %}Events · pytracking{% endblock %}
 {% block body %}
-<h1>Events</h1>
+<div class="page-head">
+  <div>
+    <h1>Events</h1>
+    <p class="subtitle">Full tracking history with hits, misses, and match identifiers.</p>
+  </div>
+  <span class="pill">{{ total }} total</span>
+</div>
 
-<form class="filters" method="get">
-  {% if super_admin and tenant %}
-  <input type="hidden" name="tenant" value="{{ tenant.id }}">
-  {% endif %}
-  <label for="name">Name</label>
-  <select id="name" name="name" onchange="this.form.submit()">
-    <option value="">All</option>
-    {% for item in names %}
-    <option value="{{ item.name }}" {% if item.name == selected_name %}selected{% endif %}>
-      {{ item.name }} ({{ item.count }})
-    </option>
-    {% endfor %}
-  </select>
-  <span class="muted">{{ total }} event{{ '' if total == 1 else 's' }}</span>
-</form>
+<div class="panel">
+  <form class="filters" method="get">
+    {% if super_admin and tenant %}
+    <input type="hidden" name="tenant" value="{{ tenant.id }}">
+    {% endif %}
+    <label for="name">Event</label>
+    <select id="name" name="name" onchange="this.form.submit()">
+      <option value="">All events</option>
+      {% for item in names %}
+      <option value="{{ item.name }}" {% if item.name == selected_name %}selected{% endif %}>
+        {{ item.name }} ({{ item.count }})
+      </option>
+      {% endfor %}
+    </select>
+    <input type="search" name="q" value="{{ query }}" placeholder="Search event_id or origin...">
+    <button class="btn btn-ghost" type="submit">Filter</button>
+    {% if selected_name or query %}
+    <a class="btn btn-ghost" href="{{ url_for('admin.events', tenant=tenant.id if tenant else None) }}">Reset</a>
+    {% endif %}
+  </form>
 
-<table class="table">
-  <thead>
-    <tr><th>When</th><th>Name</th><th>Event id</th><th>Origin</th>
-        <th>Email hash</th><th>Consent</th></tr>
-  </thead>
-  <tbody>
-    {% for event in events %}
-    <tr>
-      <td class="muted">{{ event.received_at }}</td>
-      <td>{{ event.name }}</td>
-      <td><a href="{{ url_for('admin.event_detail', event_id=event.id) }}"><code>{{ event.event_id }}</code></a></td>
-      <td class="muted">{{ event.source_origin or '—' }}</td>
-      <td><code>{{ event.email_hash }}</code></td>
-      <td>{{ event.consent or '—' }}</td>
-    </tr>
-    {% else %}
-    <tr><td colspan="6" class="empty">No events match.</td></tr>
-    {% endfor %}
-  </tbody>
-</table>
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr><th>When</th><th>Name</th><th>Event id</th><th>Origin / Source</th>
+            <th>Email hash</th><th>_pt_id</th><th>Hits / Misses</th><th>Consent</th></tr>
+      </thead>
+      <tbody>
+        {% for event in events %}
+        {% set ds = event.delivery_summary or {} %}
+        <tr>
+          <td class="muted">{{ event.received_at }}</td>
+          <td><span class="pill">{{ event.name }}</span></td>
+          <td><a href="{{ url_for('admin.event_detail', event_id=event.id, tenant=tenant.id if tenant else None) }}"><code>{{ event.event_id }}</code></a></td>
+          <td class="muted">{{ event.source_origin or '—' }}</td>
+          <td><code>{{ event.email_hash }}</code></td>
+          <td>{% if event.has_client_id %}<span class="pill pill-active">yes</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+          <td>
+            {% if ds %}
+              {% if ds.get('delivered') %}<span class="pill pill-delivered">{{ ds.get('delivered') }} hit</span> {% endif %}
+              {% if ds.get('dead') %}<span class="pill pill-dead">{{ ds.get('dead') }} miss</span> {% endif %}
+              {% if ds.get('pending') %}<span class="pill pill-pending">{{ ds.get('pending') }} pending</span> {% endif %}
+              {% if ds.get('suppressed') %}<span class="pill pill-suppressed">{{ ds.get('suppressed') }} skipped</span>{% endif %}
+            {% else %}
+              <span class="muted">queued</span>
+            {% endif %}
+          </td>
+          <td>{{ event.consent if event.consent is not none else '—' }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" class="empty">No events match.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 
-{% if pages > 1 %}
-<div class="pager">
-  {% if page > 1 %}
-  <a class="btn btn-ghost" href="{{ url_for('admin.events', tenant=tenant.id if tenant else None, name=selected_name, page=page-1) }}">← Newer</a>
-  {% endif %}
-  <span class="muted">Page {{ page }} of {{ pages }}</span>
-  {% if page < pages %}
-  <a class="btn btn-ghost" href="{{ url_for('admin.events', tenant=tenant.id if tenant else None, name=selected_name, page=page+1) }}">Older →</a>
+  {% if pages > 1 %}
+  <div class="pager">
+    {% if page > 1 %}
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('admin.events', tenant=tenant.id if tenant else None, name=selected_name, q=query or None, page=page-1) }}">&larr; Newer</a>
+    {% endif %}
+    <span class="muted">Page {{ page }} of {{ pages }}</span>
+    {% if page < pages %}
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('admin.events', tenant=tenant.id if tenant else None, name=selected_name, q=query or None, page=page+1) }}">Older &rarr;</a>
+    {% endif %}
+  </div>
   {% endif %}
 </div>
-{% endif %}
 {% endblock %}

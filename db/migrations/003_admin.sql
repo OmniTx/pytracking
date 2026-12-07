@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
--- pytracking - Phase 4 schema: admin users, audit log.
+-- Admin users, audit log, and login throttling.
 -- Idempotent: every CREATE uses IF NOT EXISTS, so re-running is a no-op.
 --
 -- Users are scoped to a tenant. A super_admin row has tenant_id NULL and can

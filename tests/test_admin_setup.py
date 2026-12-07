@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """The setup wizard must survive a slug that already exists.
 
-Reported from the live host: submitting the wizard with slug `herbsworld`,
-which was created during Phase 1, raised a duplicate-key error and returned
-500. That is the normal path for any deployment where the receiver came first,
-so it has to attach to the existing tenant rather than fail.
+When the receiver was seeded before the admin setup wizard is run, submitting
+the wizard with an existing slug must attach to the existing tenant rather than
+failing with a duplicate-key error.
 """
 
 import os
@@ -56,7 +55,7 @@ class FakeCursor:
             self.connection.existing_slugs.add(slug)
         if "FROM tenants" in sql and "WHERE slug" in sql:
             slug = args[0]
-            self._result = ((1, slug, "HerbsWorld", "active", None)
+            self._result = ((1, slug, "Example Store", "active", None)
                             if slug in self.connection.existing_slugs else None)
         if "FROM users" in sql and "WHERE email" in sql:
             self._result = None
@@ -101,7 +100,7 @@ class FakeTenantStore:
 
     def get_tenant_by_slug(self, slug):
         if slug in self.connection.existing_slugs:
-            return {"id": 1, "slug": slug, "name": "HerbsWorld",
+            return {"id": 1, "slug": slug, "name": "Example Store",
                     "status": "active", "created_at": None}
         return None
 
@@ -132,20 +131,20 @@ class SetupDuplicateSlugTests(unittest.TestCase):
             with self.client.session_transaction() as sess:
                 token = sess["csrf"]
             response = self.client.post("/admin/setup", data={
-                "email": "imranomnitx@duck.com",
+                "email": "admin@example.com",
                 "password": "Good-Passw0rd!",
                 "password_confirm": "Good-Passw0rd!",
-                "tenant_name": "HerbsWorld",
+                "tenant_name": "Example Store",
                 "tenant_slug": slug,
-                "origin": "https://herbsworld.net",
+                "origin": "https://example.com",
                 "csrf_token": token,
             })
         return response, connection, admin_store
 
     def test_duplicate_slug_attaches_instead_of_crashing(self):
-        """The reported 500: slug already exists."""
+        """Existing slug attaches rather than raising a duplicate-key error."""
         response, connection, admin_store = self._post(
-            "herbsworld", existing_slugs={"herbsworld"})
+            "example", existing_slugs={"example"})
         self.assertEqual(response.status_code, 302,
                          "should succeed, not 500")
         inserts = [sql for sql, _ in connection.statements
@@ -155,7 +154,7 @@ class SetupDuplicateSlugTests(unittest.TestCase):
         self.assertEqual(admin_store.created[0]["role"], "super_admin")
 
     def test_duplicate_slug_does_not_create_a_second_key(self):
-        _, connection, _ = self._post("herbsworld", existing_slugs={"herbsworld"})
+        _, connection, _ = self._post("example", existing_slugs={"example"})
         key_inserts = [sql for sql, _ in connection.statements
                        if "INSERT INTO tenant_keys" in sql]
         self.assertEqual(key_inserts, [], "existing tenant keeps its own keys")

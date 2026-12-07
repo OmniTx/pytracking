@@ -1,20 +1,25 @@
 {% extends "admin/base.html" %}
 {# SPDX-License-Identifier: Apache-2.0 #}
-{% block title %}Edit destination · pytracking{% endblock %}
+{% block title %}Configure destination · pytracking{% endblock %}
 {% block body %}
-<p><a href="{{ url_for('admin.destinations', tenant=tenant.id) }}">← Destinations</a></p>
-<h1>Edit {{ dest.type }} · {{ dest.name }}</h1>
+<p><a href="{{ url_for('admin.destinations', tenant=tenant.id if tenant else None) }}">&larr; Back to Destinations</a></p>
+<div class="page-head">
+  <div>
+    <h1>{{ dest.type }} · {{ dest.name }}</h1>
+    <p class="subtitle">Update identifiers, credentials, and event routing filters.</p>
+  </div>
+</div>
+
 {% if error %}<div class="notice notice-error">{{ error }}</div>{% endif %}
-<div class="panel">
+<div class="panel" style="max-width:42rem">
   <form method="post" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <input type="hidden" name="tenant" value="{{ tenant.id }}">
+    {% if tenant %}<input type="hidden" name="tenant" value="{{ tenant.id }}">{% endif %}
     <input type="hidden" name="type" value="{{ dest.type }}">
-    <label for="name">Name</label>
+
+    <label for="name">Label</label>
     <input id="name" name="name" value="{{ dest.name }}" required>
 
-    {# Every field the adapter understands is rendered, even when unset, so a
-       missing value can be filled in without editing the database. #}
     {% for field, label, hint in fields %}
     <label for="{{ field }}">{{ label }}{% if hint %} <span class="muted">({{ hint }})</span>{% endif %}</label>
     <input id="{{ field }}" name="{{ field }}"
@@ -23,10 +28,11 @@
     {% endfor %}
 
     {% for key in dest.redacted %}
-    <label for="{{ key }}">{{ key }} <span class="muted">(leave blank to keep)</span></label>
+    <label for="{{ key }}">{{ key }} <span class="muted">(leave blank to keep existing)</span></label>
     <input id="{{ key }}" name="{{ key }}" type="password" autocomplete="off">
     {% endfor %}
-    <button class="btn" type="submit">Save</button>
+
+    <button class="btn" type="submit">Save changes</button>
   </form>
 </div>
 {% endblock %}

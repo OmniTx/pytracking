@@ -84,7 +84,7 @@ class MetaAdapter(Adapter):
             # In the body rather than the query string, so it stays out of URLs.
             "access_token": self.access_token,
         }
-        # Meta uses the visitor's address as a match key (D37). Sent only when
+        # Meta uses the visitor's address as a match key. Sent only when
         # it was actually captured, so older rows still produce a valid call.
         ip = client_ip(event)
         if ip:

@@ -2,7 +2,7 @@
 {% if d %}
 <tr>
   <td>{{ d.id }}</td>
-  <td>{{ d.destination_type or d.destination_id }}</td>
+  <td><span class="pill pill-{{ d.destination_type or 'disabled' }}">{{ d.destination_type or d.destination_id }}</span></td>
   <td><span class="pill pill-{{ d.status }}">{{ d.status }}</span></td>
   <td>{{ d.attempts }}</td>
   <td class="muted">{{ d.next_attempt_at }}</td>

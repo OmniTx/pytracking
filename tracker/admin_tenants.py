@@ -78,7 +78,7 @@ class TenantStore:
         }
 
     def get_tenant_by_slug(self, slug):
-        """Look a tenant up by slug, used by the setup wizard (D28)."""
+        """Look a tenant up by slug, used by the setup wizard."""
         with self.connection.cursor() as cursor:
             cursor.execute(
                 "SELECT id, slug, name, status, created_at FROM tenants "
@@ -365,9 +365,11 @@ class TenantStore:
         sql = (
             "SELECT d.id, d.tenant_id, d.destination_id, dest.type, d.status, "
             "       d.attempts, d.next_attempt_at, d.last_status_code, "
-            "       d.last_error, d.delivered_at "
+            "       d.last_error, d.delivered_at, d.event_row_id, "
+            "       e.event_id, e.name "
             "FROM deliveries d "
-            "LEFT JOIN destinations dest ON dest.id = d.destination_id"
+            "LEFT JOIN destinations dest ON dest.id = d.destination_id "
+            "LEFT JOIN events e ON e.id = d.event_row_id"
         )
         clauses, args = [], []
         if tenant_id is not None:
@@ -388,10 +390,61 @@ class TenantStore:
                     "destination_type": row[3], "status": row[4],
                     "attempts": row[5], "next_attempt_at": row[6],
                     "last_status_code": row[7], "last_error": row[8],
-                    "delivered_at": row[9],
+                    "delivered_at": row[9], "event_row_id": row[10],
+                    "event_id": row[11], "event_name": row[12],
                 }
                 for row in cursor.fetchall()
             ]
+
+    def list_deliveries_for_event(self, event_row_id, tenant_id=None):
+        """Return all delivery rows belonging to a single event."""
+        sql = (
+            "SELECT d.id, d.tenant_id, d.destination_id, dest.type, dest.name, "
+            "       d.status, d.attempts, d.next_attempt_at, d.last_status_code, "
+            "       d.last_error, d.delivered_at, d.event_row_id "
+            "FROM deliveries d "
+            "LEFT JOIN destinations dest ON dest.id = d.destination_id "
+            "WHERE d.event_row_id = %s"
+        )
+        args = [event_row_id]
+        if tenant_id is not None:
+            sql += " AND d.tenant_id = %s"
+            args.append(tenant_id)
+        sql += " ORDER BY d.id"
+        with self.connection.cursor() as cursor:
+            cursor.execute(sql, tuple(args))
+            return [
+                {
+                    "id": row[0], "tenant_id": row[1], "destination_id": row[2],
+                    "destination_type": row[3], "destination_name": row[4],
+                    "status": row[5], "attempts": row[6],
+                    "next_attempt_at": row[7], "last_status_code": row[8],
+                    "last_error": row[9], "delivered_at": row[10],
+                    "event_row_id": row[11],
+                }
+                for row in cursor.fetchall()
+            ]
+
+    def delivery_summary_by_event(self, event_row_ids, tenant_id=None):
+        """Return ``{event_row_id: {status: count}}`` for a batch of events."""
+        if not event_row_ids:
+            return {}
+        placeholders = ", ".join(["%s"] * len(event_row_ids))
+        sql = (
+            "SELECT event_row_id, status, COUNT(*) "
+            "FROM deliveries WHERE event_row_id IN (" + placeholders + ")"
+        )
+        args = list(event_row_ids)
+        if tenant_id is not None:
+            sql += " AND tenant_id = %s"
+            args.append(tenant_id)
+        sql += " GROUP BY event_row_id, status"
+        summary = {}
+        with self.connection.cursor() as cursor:
+            cursor.execute(sql, tuple(args))
+            for event_row_id, status, count in cursor.fetchall():
+                summary.setdefault(event_row_id, {})[status] = count
+        return summary
 
     def requeue_delivery(self, delivery_id, tenant_id=None):
         sql = ("UPDATE deliveries SET status = 'pending', attempts = 0, "
@@ -407,6 +460,127 @@ class TenantStore:
             affected = cursor.rowcount
         self.connection.commit()
         return bool(affected)
+
+    def requeue_all_dead(self, tenant_id=None):
+        """Reset all dead deliveries for *tenant_id* back to pending."""
+        where_clause, args = _scoped_where(tenant_id)
+        if where_clause:
+            sql = ("UPDATE deliveries SET status = 'pending', attempts = 0, "
+                   "  next_attempt_at = NOW(), locked_until = NULL, "
+                   "  claim_token = NULL, last_error = NULL "
+                   + where_clause + " AND status = 'dead'")
+        else:
+            sql = ("UPDATE deliveries SET status = 'pending', attempts = 0, "
+                   "  next_attempt_at = NOW(), locked_until = NULL, "
+                   "  claim_token = NULL, last_error = NULL "
+                   "WHERE status = 'dead'")
+        with self.connection.cursor() as cursor:
+            cursor.execute(sql, args)
+            affected = cursor.rowcount
+        self.connection.commit()
+        return affected
+
+    def search_events(self, tenant_id=None, limit=50, offset=0, name=None, query=None):
+        """List events with optional text search on event_id or source_origin."""
+        if not query:
+            return self.list_events(tenant_id=tenant_id, limit=limit,
+                                    offset=offset, name=name)
+        sql = (
+            "SELECT id, tenant_id, event_id, name, received_at, source_origin, "
+            "       user_agent, consent_state, "
+            "       JSON_EXTRACT(payload_json, '$.user_data') AS user_data "
+            "FROM events"
+        )
+        clauses, args = [], []
+        if tenant_id is not None:
+            clauses.append("tenant_id = %s")
+            args.append(tenant_id)
+        if name:
+            clauses.append("name = %s")
+            args.append(name)
+        like = "%{0}%".format(query)
+        clauses.append("(event_id LIKE %s OR source_origin LIKE %s)")
+        args.extend([like, like])
+        sql += " WHERE " + " AND ".join(clauses)
+        sql += " ORDER BY id DESC LIMIT %s OFFSET %s"
+        args.extend([int(limit), int(offset)])
+        with self.connection.cursor() as cursor:
+            cursor.execute(sql, tuple(args))
+            return [
+                {
+                    "id": row[0],
+                    "tenant_id": row[1],
+                    "event_id": row[2],
+                    "name": row[3],
+                    "received_at": row[4],
+                    "source_origin": row[5],
+                    "user_agent": row[6],
+                    "consent_state": row[7],
+                    "user_data": _parse(row[8]),
+                }
+                for row in cursor.fetchall()
+            ]
+
+    def match_quality_stats(self, tenant_id=None, limit=200):
+        """Compute match-key coverage percentages across recent events."""
+        where_clause, args = _scoped_where(tenant_id)
+        sql = (
+            "SELECT user_agent, payload_json FROM events"
+            + where_clause + " ORDER BY id DESC LIMIT %s"
+        )
+        with self.connection.cursor() as cursor:
+            cursor.execute(sql, args + (int(limit),))
+            rows = cursor.fetchall()
+        total = len(rows)
+        counts = {"em": 0, "ph": 0, "ua": 0, "fbp_fbc": 0, "client_id": 0, "geo": 0}
+        for ua, raw_payload in rows:
+            payload = _parse(raw_payload)
+            ud = payload.get("user_data") if isinstance(payload, dict) else {}
+            if not isinstance(ud, dict):
+                ud = {}
+            if ud.get("em"):
+                counts["em"] += 1
+            if ud.get("ph"):
+                counts["ph"] += 1
+            if ua or ud.get("client_user_agent"):
+                counts["ua"] += 1
+            if ud.get("fbp") or ud.get("fbc") or ud.get("fbclid"):
+                counts["fbp_fbc"] += 1
+            if ud.get("client_id"):
+                counts["client_id"] += 1
+            if ud.get("country") or ud.get("ct"):
+                counts["geo"] += 1
+        pct = {
+            k: (round(v * 100 / total) if total else 0)
+            for k, v in counts.items()
+        }
+        return {"total": total, "counts": counts, "pct": pct}
+
+    def count_visitor_profiles(self, tenant_id=None):
+        """Return stitched visitor profile count, or 0 if table is absent."""
+        where_clause, args = _scoped_where(tenant_id)
+        try:
+            with self.connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT COUNT(*) FROM visitor_profiles" + where_clause,
+                    args,
+                )
+                return cursor.fetchone()[0]
+        except Exception:
+            return 0
+
+    def last_delivery_activity(self, tenant_id=None):
+        """Return the most recent ``delivered_at`` timestamp, or None."""
+        where_clause, args = _scoped_where(tenant_id)
+        try:
+            with self.connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT MAX(delivered_at) FROM deliveries" + where_clause,
+                    args,
+                )
+                return cursor.fetchone()[0]
+        except Exception:
+            return None
 
 
 def _parse(value):

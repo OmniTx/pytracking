@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
--- pytracking - Phase 1 schema: tenants, tenant_keys, tenant_origins, events.
+-- Core schema: tenants, tenant_keys, tenant_origins, events.
 -- Idempotent: every CREATE uses IF NOT EXISTS, so re-running is a no-op.
 -- Tables: utf8mb4 / InnoDB throughout.
 

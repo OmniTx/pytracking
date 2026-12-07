@@ -1,16 +1,53 @@
 # SPDX-License-Identifier: Apache-2.0
 """Forwarder: materialise deliveries, claim due rows, send, back off, dead-letter.
 
-Runs to completion and exits; plan.md line 4 has cron start it every minute, so
-there is no worker process. Concurrency safety comes from a claim: an UPDATE
+Runs to completion and exits; cron starts it every minute, so there is no
+long-running worker process. Concurrency safety comes from a claim: an UPDATE
 takes the rows it will work on and stamps them with a per-run token, so a
-second run cannot pick up the same delivery (plan.md Phase 3).
+second run cannot pick up the same delivery.
 """
 
+import json
 import re
 
 from .adapters import get_adapter
 from .adapters.base import RETRY, SUCCESS, SUPPRESSED
+
+
+def _event_allowed(event_name, rule):
+    """Evaluate a destination's ``event_filter`` rule.
+
+    Supports comma-separated allowlists (``"purchase,checkout"``) and
+    ``!``-prefixed blocklists (``"!page_view,!scroll"``). Empty/None allows all.
+    """
+    if not rule or not str(rule).strip():
+        return True
+    tokens = [t.strip() for t in str(rule).split(",") if t.strip()]
+    if not tokens:
+        return True
+    excludes = {t[1:].strip() for t in tokens if t.startswith("!") and t[1:].strip()}
+    includes = {t for t in tokens if not t.startswith("!")}
+    if event_name in excludes:
+        return False
+    if includes:
+        return event_name in includes
+    return True
+
+
+def _mapped_event_name(event_name, event_map):
+    """Return a renamed event name when configured in ``event_map``."""
+    if not event_map:
+        return event_name
+    if isinstance(event_map, str):
+        try:
+            event_map = json.loads(event_map)
+        except (TypeError, ValueError):
+            return event_name
+    if isinstance(event_map, dict) and event_name in event_map:
+        mapped = str(event_map[event_name]).strip()
+        if mapped:
+            return mapped
+    return event_name
 
 DEFAULT_BATCH = 50
 DEFAULT_MAX_ATTEMPTS = 8
@@ -100,18 +137,35 @@ class Forwarder:
             self.store.mark_dead(delivery_id, "destination missing or inactive", None)
             return "dead"
 
-        # Consent enforcement (decision D34): an explicit 0 means the visitor
-        # refused, so nothing is sent. NULL means the site never supplied a
-        # consent signal, which must not silently drop every event.
+        # Consent enforcement: an explicit 0 means the visitor refused, so
+        # nothing is sent. NULL means the site never supplied a consent signal,
+        # which must not silently drop every event.
         if event.get("consent_state") == 0:
             self.store.mark_dead(
                 delivery_id, "consent withheld (consent_state = 0)", None)
             return "dead"
 
+        dest_config = destination.get("config") or {}
+        if not _event_allowed(event.get("name"), dest_config.get("event_filter")):
+            self.store.mark_suppressed(
+                delivery_id, "filtered by destination rule")
+            return "suppressed"
+
+        stitcher = getattr(self.store, "stitch_visitor_profile", None)
+        if stitcher is not None:
+            stitcher(row["tenant_id"], event)
+
+        mapped_name = _mapped_event_name(
+            event.get("name"), dest_config.get("event_map"))
+        deliver_event = event
+        if mapped_name != event.get("name"):
+            deliver_event = dict(event)
+            deliver_event["name"] = mapped_name
+
         try:
             adapter_class = self.adapter_getter(destination["type"])
-            adapter = adapter_class(destination.get("config") or {})
-            status_code, body, verdict = adapter.deliver(event)
+            adapter = adapter_class(dest_config)
+            status_code, body, verdict = adapter.deliver(deliver_event)
         except KeyError as exc:
             # No adapter registered for this destination type.
             self.store.mark_dead(delivery_id, redact(exc), None)

@@ -1,0 +1,70 @@
+{% extends "admin/base.html" %}
+{# SPDX-License-Identifier: Apache-2.0 #}
+{% block title %}System Health · pytracking{% endblock %}
+{% block body %}
+<div class="page-head">
+  <div>
+    <h1>System Health</h1>
+    <p class="subtitle">Runtime environment, encryption readiness, cron activity, and adapter registry.</p>
+  </div>
+</div>
+
+<div class="metrics">
+  <div class="metric">
+    <div class="metric-value">{{ builtin_adapters|length }}</div>
+    <div class="metric-label">Built-in adapters</div>
+  </div>
+  <div class="metric">
+    <div class="metric-value">{{ plugin_adapters|length }}</div>
+    <div class="metric-label">Entry-point plugins</div>
+  </div>
+  <div class="metric">
+    <div class="metric-value">{{ visitor_profiles }}</div>
+    <div class="metric-label">Stitched visitor profiles</div>
+  </div>
+  <div class="metric">
+    <div class="metric-value">{{ retention_days }}d</div>
+    <div class="metric-label">Retention window</div>
+  </div>
+</div>
+
+<div class="grid-2">
+  <div class="panel">
+    <h2>Environment &amp; Security Checks</h2>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>Check</th><th>Status</th><th>Detail</th></tr></thead>
+        <tbody>
+          {% for label, ok, detail in checks %}
+          <tr>
+            <td>{{ label }}</td>
+            <td><span class="pill {{ 'pill-active' if ok else 'pill-dead' }}">{{ 'ok' if ok else 'check' }}</span></td>
+            <td class="muted">{{ detail }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Forwarder &amp; Adapters</h2>
+    <dl class="kv" style="margin-bottom:1rem">
+      <dt>Last delivery</dt><dd>{{ last_delivery or 'No completed deliveries recorded yet' }}</dd>
+      <dt>Built-in adapters</dt>
+      <dd>
+        {% for name in builtin_adapters %}<span class="pill pill-{{ name }}">{{ name }}</span> {% endfor %}
+      </dd>
+      <dt>Plugin adapters</dt>
+      <dd>
+        {% if plugin_adapters %}
+          {% for name in plugin_adapters %}<span class="pill">{{ name }}</span> {% endfor %}
+        {% else %}
+          <span class="muted">None installed (<code>tracker.adapters</code> entry point)</span>
+        {% endif %}
+      </dd>
+    </dl>
+    <p class="hint">Cron jobs should run <code>forwarder.py</code> every minute and <code>purge.py</code> daily.</p>
+  </div>
+</div>
+{% endblock %}

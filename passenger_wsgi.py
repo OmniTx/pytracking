@@ -17,7 +17,16 @@ import time
 import pymysql
 from flask import Flask, Response, jsonify, request
 
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+from tracker.env import load_env  # noqa: E402
+
+load_env()
+
 application = Flask(__name__)
+
 
 # Session signing and the admin UI. Imported here rather than at module scope
 # so the receiver's routes are registered before the blueprint's, and a failure
@@ -29,7 +38,8 @@ def _register_admin(app):
         "SESSION_COOKIE_NAME", "pytracking_admin")
     app.config.setdefault("SESSION_COOKIE_HTTPONLY", True)
     app.config.setdefault("SESSION_COOKIE_SAMESITE", "Lax")
-    app.config.setdefault("SESSION_COOKIE_SECURE", True)
+    secure_cookies = os.environ.get("PYTRACKING_INSECURE_COOKIES") != "1"
+    app.config.setdefault("SESSION_COOKIE_SECURE", secure_cookies)
     app.secret_key = os.environ.get("PYTRACKING_SESSION_SECRET") or "unset-" + (
         "0" * 32)
     app.register_blueprint(admin_bp)
@@ -41,13 +51,94 @@ except Exception as _admin_error:  # pragma: no cover - guarded at startup
     # Leave a marker the landing page can surface instead of crashing.
     application.config["ADMIN_IMPORT_ERROR"] = repr(_admin_error)
 
-BUILD_MARKER = "pytracking-phase6"
+BUILD_MARKER = "pytracking"
 
 # Validation limits
 MAX_BODY_BYTES = 16384  # 16 KB
+MAX_WEBHOOK_BYTES = 262144  # 256 KB
 MAX_EVENT_ID_LEN = 64
 MAX_NAME_LEN = 64
 MAX_USER_AGENT_LEN = 255
+
+_WORKER_DB = None
+
+
+def _open_db():
+    """Return a MySQL connection, reusing a worker-local one in production."""
+    global _WORKER_DB
+    if application.config.get("TESTING") or hasattr(pymysql.connect, "mock_calls"):
+        return pymysql.connect(
+            host=os.environ["DB_HOST"],
+            database=os.environ["DB_NAME"],
+            user=os.environ["DB_USER"],
+            password=os.environ["DB_PASSWORD"],
+            connect_timeout=5,
+            charset="utf8mb4",
+        ), False
+
+    if _WORKER_DB is not None and getattr(_WORKER_DB, "open", False):
+        try:
+            _WORKER_DB.ping(reconnect=True)
+            return _WORKER_DB, True
+        except Exception:
+            try:
+                _WORKER_DB.close()
+            except Exception:
+                pass
+            _WORKER_DB = None
+
+    _WORKER_DB = pymysql.connect(
+        host=os.environ["DB_HOST"],
+        database=os.environ["DB_NAME"],
+        user=os.environ["DB_USER"],
+        password=os.environ["DB_PASSWORD"],
+        connect_timeout=5,
+        charset="utf8mb4",
+    )
+    return _WORKER_DB, True
+
+
+def _release_db(connection, pooled, failed=False):
+    global _WORKER_DB
+    if connection is None:
+        return
+    if pooled:
+        if failed:
+            try:
+                connection.rollback()
+            except Exception:
+                try:
+                    connection.close()
+                except Exception:
+                    pass
+                _WORKER_DB = None
+        return
+    if getattr(connection, "open", False):
+        connection.close()
+
+
+def _enrich_geo_from_headers(payload, headers):
+    """Populate geo fields in ``user_data`` from proxy headers when absent."""
+    country = (
+        headers.get("CF-IPCountry")
+        or headers.get("X-Vercel-IP-Country")
+        or headers.get("X-Country-Code")
+        or ""
+    ).strip().lower()
+    city = (headers.get("CF-IPCity") or "").strip().lower()
+    region = (headers.get("CF-Region") or "").strip().lower()
+    if not (country or city or region):
+        return
+    user_data = payload.get("user_data")
+    if not isinstance(user_data, dict):
+        user_data = {}
+        payload["user_data"] = user_data
+    if country and len(country) == 2 and country != "xx" and not user_data.get("country"):
+        user_data["country"] = country
+    if city and not user_data.get("ct"):
+        user_data["ct"] = city[:64]
+    if region and not user_data.get("st"):
+        user_data["st"] = region[:64]
 
 # CORS: how long a browser may cache a successful preflight, in seconds.
 CORS_MAX_AGE = 600
@@ -57,9 +148,7 @@ CORS_MAX_AGE = 600
 SERVER_SIGNATURE_WINDOW = 300
 
 # The first-party cookie the receiver sets. Scoped to the registrable domain so
-# a sibling subdomain (the shop) can read it, which is the whole point: it is
-# a first-party cookie, not a third-party one, so browser blocking does not
-# apply. See D38.
+# a sibling subdomain (e.g. shop.example.com) can read it as first-party state.
 IDENTITY_COOKIE = "_pt_id"
 IDENTITY_COOKIE_MAX_AGE = 63072000  # 2 years, in seconds
 
@@ -99,11 +188,10 @@ def _log_traceback():
 class _NoContentResponse(Response):
     """A 204 that carries ``Content-Length: 0``.
 
-    Werkzeug strips Content-Length from 204 (RFC 7230), and the LiteSpeed stack
-    on this host answers 500 for a 204 without it - verified with
-    /diag/204?mode=, where "plain" 500s and "content-length" returns 204.
-    Re-adding the header after Werkzeug's own processing makes it acceptable,
-    without changing the status code or body.
+    Werkzeug strips Content-Length from 204 (RFC 7230), and some proxies
+    (such as LiteSpeed) reject a 204 without it. Re-adding the header after
+    Werkzeug's own processing ensures compatibility without changing the status
+    code or body.
     """
 
     def get_wsgi_headers(self, environ):
@@ -172,7 +260,7 @@ def _insert_event(connection, tenant_id, event_id, name, payload_json,
         )
 
 
-#: Consent Mode v2 signal names, and the only values each may take (D37).
+#: Consent Mode v2 signal names, and the only values each may take.
 CONSENT_SIGNALS = ("ad_storage", "ad_user_data", "ad_personalization",
                    "analytics_storage")
 
@@ -289,8 +377,8 @@ def _apply_cors(response, origin):
         response.headers["Access-Control-Allow-Headers"] = "Content-Type"
         response.headers["Access-Control-Max-Age"] = str(CORS_MAX_AGE)
         # Required so the browser sends and stores the first-party identity
-        # cookie (D38) on a cross-subdomain request. Safe to grant: the origin
-        # is already proven to belong to this tenant, and the value echoed is
+        # cookie on a cross-subdomain request. Safe to grant: the origin is
+        # already proven to belong to this tenant, and the value echoed is
         # that exact origin, never "*".
         response.headers["Access-Control-Allow-Credentials"] = "true"
     response.headers["Vary"] = "Origin"
@@ -303,23 +391,20 @@ def _apply_cors(response, origin):
 
 
 @application.route("/api/v2/ev", methods=["POST", "OPTIONS"])
+@application.route("/c/ev", methods=["POST", "OPTIONS"])
 def receive_event():
-    """Phase-1/2 event receiver.
+    """Event receiver endpoint.
 
     Order matters: size and shape checks first, then tenant resolution.
 
         0. OPTIONS preflight: grant CORS only to registered origins.
         1. Reject bodies over 16 KB with 413.
         2. Parse JSON; reject malformed with 400.
-        3. Missing/malformed/unknown/inactive write key → silent 204.
-        4. Require event_id (str ≤ 64) and name (str ≤ 64), else 400.
-        5. Origin must be in the tenant allow-list, else silent 204.
-        6. Insert row; dedupe on (tenant_id, event_id) → 204 on conflict.
+        3. Missing/malformed/unknown/inactive write key -> silent 204.
+        4. Require event_id (str <= 64) and name (str <= 64), else 400.
+        5. Origin (or HMAC signature for server keys) must validate, else silent 204.
+        6. Insert row; dedupe on (tenant_id, event_id) -> 204 on conflict.
         7. Always return 204 with no body and no tracking headers.
-
-    Rate-limiting is deferred. TODO(#rate-limit): implement an external
-    (e.g. Redis-backed) limiter because Passenger spawns multiple processes
-    and in-process memory cannot enforce a shared limit.
     """
 
     # --- 0. CORS preflight ---------------------------------------------------
@@ -332,23 +417,18 @@ def receive_event():
         if not origin:
             return _no_content()
         connection = None
+        pooled = False
+        failed = False
         try:
-            connection = pymysql.connect(
-                host=os.environ["DB_HOST"],
-                database=os.environ["DB_NAME"],
-                user=os.environ["DB_USER"],
-                password=os.environ["DB_PASSWORD"],
-                connect_timeout=5,
-                charset="utf8mb4",
-            )
+            connection, pooled = _open_db()
             if _origin_registered(connection, origin):
                 return _apply_cors(_no_content(), origin)
         except Exception:
+            failed = True
             if os.environ.get("PYTRACKING_DEBUG") == "1":
                 _log_traceback()
         finally:
-            if connection is not None and connection.open:
-                connection.close()
+            _release_db(connection, pooled, failed=failed)
         # Unregistered origin: no CORS headers, so the browser blocks the POST.
         return _no_content()
 
@@ -393,18 +473,13 @@ def receive_event():
 
     # --- 5. Resolve write key & validate -------------------------------------
     connection = None
+    pooled = False
+    failed = False
     # Set only once the origin is proven legitimate for this tenant; the CORS
     # grant is applied after the try block so every exit path is covered.
     cors_origin = None
     try:
-        connection = pymysql.connect(
-            host=os.environ["DB_HOST"],
-            database=os.environ["DB_NAME"],
-            user=os.environ["DB_USER"],
-            password=os.environ["DB_PASSWORD"],
-            connect_timeout=5,
-            charset="utf8mb4",
-        )
+        connection, pooled = _open_db()
 
         tenant_id, active, key_kind, server_secret = _find_tenant_by_write_key(
             connection, wk)
@@ -412,10 +487,10 @@ def receive_event():
             # Key exists but is inactive → silent reject.
             return _no_content()
 
-        # --- 5. Prove the caller -----------------------------------------------
+        # --- 5. Authenticate caller --------------------------------------------
         # A browser key proves itself with an Origin the tenant allowlisted; a
-        # server key has no Origin, so it signs the body instead (D36). Both
-        # fail to a silent 204, so a caller cannot tell which check rejected it.
+        # server key has no Origin, so it signs the body instead. Both fail to
+        # a silent 204, so a caller cannot tell which check rejected it.
         origin_header = request.headers.get("Origin")
         raw_body = request.get_data(as_text=True)
 
@@ -454,6 +529,7 @@ def receive_event():
         # Persist the payload with the write key removed: the key is a secret
         # and must not be stored in every event row.
         stored_payload = {k: v for k, v in body.items() if k != "wk"}
+        _enrich_geo_from_headers(stored_payload, request.headers)
         payload_json = json.dumps(stored_payload, separators=(",", ":"))
 
         consent_state = body.get("consent_state")
@@ -485,6 +561,7 @@ def receive_event():
         # Unknown write key → silent reject, do not reveal key validity.
         pass
     except Exception:
+        failed = True
         # Unexpected failure. With PYTRACKING_DEBUG=1 the traceback is written
         # next to the app, because Passenger may not capture stderr here and
         # an HTTP 500 alone gives no way to tell what happened.
@@ -493,8 +570,7 @@ def receive_event():
             return _no_content()
         raise
     finally:
-        if connection is not None and connection.open:
-            connection.close()
+        _release_db(connection, pooled, failed=failed)
 
     response = _no_content()
     if cors_origin:
@@ -507,19 +583,20 @@ def receive_event():
 
 
 def _set_identity_cookie(response, body):
-    """Set the cross-subdomain identity cookie (D38), if one is not supplied.
+    """Set or refresh the cross-subdomain first-party identity cookie.
 
-    Scoped to the registrable domain so a sibling subdomain (the shop) reads
-    the same value, which is what makes it first-party rather than blocked
-    third-party state. ``SameSite=Lax`` because the SDK posts from the shop's
-    own pages; ``Secure`` because the receiver is HTTPS-only in practice.
+    Scoped to the registrable domain so a sibling subdomain reads the same
+    value, which keeps it first-party. Refreshing Max-Age on each hit counters
+    browser 7-day JS cookie caps while keeping ``HttpOnly=False`` so the SDK
+    can read it back.
     """
     existing = request.cookies.get(IDENTITY_COOKIE)
     if existing and existing.isalnum() and len(existing) <= 64:
-        return
-    value = body.get("client_id")
-    if not isinstance(value, str) or not value.isalnum() or len(value) > 64:
-        value = secrets.token_hex(16)
+        value = existing
+    else:
+        value = body.get("client_id")
+        if not isinstance(value, str) or not value.isalnum() or len(value) > 64:
+            value = secrets.token_hex(16)
     parent = _registrable_domain(request.host)
     response.set_cookie(
         IDENTITY_COOKIE,
@@ -527,7 +604,7 @@ def _set_identity_cookie(response, body):
         max_age=IDENTITY_COOKIE_MAX_AGE,
         domain=parent,
         path="/",
-        secure=True,
+        secure=(os.environ.get("PYTRACKING_INSECURE_COOKIES") != "1"),
         httponly=False,  # the SDK reads it to reuse the same id
         samesite="Lax",
     )
@@ -536,11 +613,10 @@ def _set_identity_cookie(response, body):
 def _registrable_domain(host):
     """Return ``.example.com`` for ``www.example.com``, or None for a bare host.
 
-    Deliberately naive: it takes the last two labels. That is correct for
-    ``herbsworld.net`` and wrong for multi-part suffixes like ``co.uk``, where
-    a wrong guess would set a cookie on ``.co.uk`` - browsers reject that, so
-    the failure is safe rather than silent. Set ``PYTRACKING_COOKIE_DOMAIN``
-    when the guess is wrong.
+    Deliberately simple: it takes the last two labels. That works for standard
+    domains (e.g. ``example.com``) and not for multi-part suffixes like
+    ``co.uk``, where browsers reject setting a cookie on ``.co.uk``. Set
+    ``PYTRACKING_COOKIE_DOMAIN`` explicitly when needed.
     """
     override = os.environ.get("PYTRACKING_COOKIE_DOMAIN")
     if override:
@@ -551,6 +627,111 @@ def _registrable_domain(host):
     if len(labels) < 3:
         return None  # already a bare registrable domain
     return "." + ".".join(labels[-2:])
+
+
+@application.route("/api/v2/wh/<provider>", methods=["POST"])
+@application.route("/c/wh/<provider>", methods=["POST"])
+def receive_webhook(provider):
+    """Receive and normalise signed commerce/CRM webhooks (Shopify, Woo, Stripe)."""
+    from tracker import webhooks
+
+    if provider not in webhooks.SUPPORTED_PROVIDERS:
+        return _no_content()
+
+    raw_bytes = request.get_data(cache=True)
+    if len(raw_bytes) > MAX_WEBHOOK_BYTES:
+        return Response(status=413)
+
+    wk = (request.args.get("wk") or request.headers.get("X-PT-Key") or "").strip()
+    if not wk:
+        return _no_content()
+
+    try:
+        body = json.loads(raw_bytes.decode("utf-8"))
+    except Exception:
+        return jsonify({"error": "invalid request body"}), 400
+    if not isinstance(body, dict):
+        return jsonify({"error": "invalid request body"}), 400
+
+    connection = None
+    pooled = False
+    failed = False
+    try:
+        connection, pooled = _open_db()
+        tenant_id, active, key_kind, server_secret = _find_tenant_by_write_key(
+            connection, wk)
+        if not active or key_kind != "server":
+            return _no_content()
+
+        ok, reason = webhooks.verify_signature(
+            provider, server_secret, raw_bytes, request.headers)
+        if not ok:
+            if os.environ.get("PYTRACKING_DEBUG") == "1":
+                _log_note("webhook {0} rejected: {1}".format(provider, reason))
+            return _no_content()
+
+        normalised = webhooks.normalize_webhook(provider, body, request.headers)
+        if not normalised:
+            return _no_content()
+
+        client_ip = request.remote_addr or "0.0.0.0"
+        client_ip_hash = hash_client_ip(client_ip)
+        user_agent = (request.headers.get("User-Agent") or "")[:MAX_USER_AGENT_LEN]
+        payload_json = json.dumps(normalised["payload"], separators=(",", ":"))
+
+        _insert_event(
+            connection,
+            tenant_id,
+            normalised["event_id"],
+            normalised["name"],
+            payload_json,
+            1,
+            client_ip_hash,
+            user_agent,
+            "webhook:" + provider,
+            client_ip=client_ip,
+            consent_signals=None,
+        )
+        connection.commit()
+    except pymysql.err.IntegrityError:
+        pass
+    except UnknownWriteKey:
+        pass
+    except Exception:
+        failed = True
+        if os.environ.get("PYTRACKING_DEBUG") == "1":
+            _log_traceback()
+            return _no_content()
+        raise
+    finally:
+        _release_db(connection, pooled, failed=failed)
+
+    return _no_content()
+
+
+@application.get("/sdk.js")
+@application.get("/m/sdk.js")
+def stealth_sdk():
+    """Serve the browser SDK from ad-blocker-resistant first-party paths."""
+    sdk_path = os.path.join(_HERE, "static", "pytracking.js")
+    with open(sdk_path, "r", encoding="utf-8") as handle:
+        content = handle.read()
+    resp = Response(content, mimetype="application/javascript; charset=utf-8")
+    resp.headers["Cache-Control"] = "public, max-age=3600"
+    return resp
+
+
+def _register_custom_paths():
+    """Register optional PYTRACKING_SDK_PATH and PYTRACKING_COLLECT_PATH aliases."""
+    sdk_alias = (os.environ.get("PYTRACKING_SDK_PATH") or "").strip()
+    if sdk_alias and sdk_alias.startswith("/") and sdk_alias not in ("/sdk.js", "/m/sdk.js"):
+        application.add_url_rule(sdk_alias, endpoint="custom_sdk", view_func=stealth_sdk, methods=["GET"])
+    collect_alias = (os.environ.get("PYTRACKING_COLLECT_PATH") or "").strip()
+    if collect_alias and collect_alias.startswith("/") and collect_alias not in ("/api/v2/ev", "/c/ev"):
+        application.add_url_rule(collect_alias, endpoint="custom_collect", view_func=receive_event, methods=["POST", "OPTIONS"])
+
+
+_register_custom_paths()
 
 
 @application.get("/healthz")
@@ -658,8 +839,10 @@ def landing():
 <dl>
   <dt>GET /</dt><dd>this page</dd>
   <dt>GET /healthz</dt><dd><code>{{"ok": true}}</code></dd>
-  <dt>POST /api/v2/ev</dt><dd>event receiver (204)</dd>
-  <dt>GET /static/pytracking.js</dt><dd>browser SDK</dd>
+  <dt>POST /api/v2/ev</dt><dd>event receiver (204) &mdash; also aliased at <code>/c/ev</code></dd>
+  <dt>POST /api/v2/wh/&lt;provider&gt;</dt><dd>webhook receiver (shopify, woocommerce, stripe, generic)</dd>
+  <dt>GET /static/pytracking.js</dt><dd>browser SDK &mdash; also served at <code>/m/sdk.js</code></dd>
+  <dt>GET /admin</dt><dd>admin console</dd>
   <dt>GET /diag/no-content</dt><dd>204 framing check</dd>
 </dl>
 </body>
@@ -677,11 +860,7 @@ def landing():
 
 @application.get("/diag/no-content")
 def diag_no_content():
-    """Return a bare 204, to confirm the host accepts our 204 framing.
-
-    This host answers 500 for a 204 without Content-Length, so a passing
-    check here means the receiver's silent rejects will be delivered too.
-    """
+    """Return a bare 204, to confirm the host proxy accepts our 204 framing."""
     return _no_content()
 
 

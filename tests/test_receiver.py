@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Phase 1 receiver tests — data-protection scenarios.
+"""Receiver tests — ingest validation, CORS, cookies, and data protection.
 
 All tests use mocked PyMySQL connections; no database or network is touched.
 """
@@ -344,13 +344,10 @@ class DuplicateEventIdTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 class ClientIpStorageTests(unittest.TestCase):
-    """The plaintext IP is stored on purpose (D10 superseded by D37).
+    """The plaintext IP is stored for match quality alongside the HMAC hash.
 
-    This used to assert the address never appeared in the row. The owner
-    changed that deliberately: Meta and GA4 both use the client IP as a match
-    key, and withholding it measurably reduced reported conversions. What
-    still holds is that the hash is computed and stored alongside, so existing
-    data and any hash-based joins keep working.
+    Meta and GA4 both use the client IP as a match key, while the HMAC digest
+    is computed and stored alongside so hash-based joins keep working.
     """
 
     def setUp(self):
@@ -424,7 +421,7 @@ class ClientIpStorageTests(unittest.TestCase):
         self.assertNotIn(secret_key, stored_payload)
         self.assertNotIn("wk", json.loads(stored_payload))
 
-    # --- the 204 framing the host requires (decision D21) -------------------
+    # --- 204 framing (Content-Length: 0 for LiteSpeed/proxy compatibility) ---
 
     def _assert_bare_204(self, resp, cors=False):
         self.assertEqual(resp.status_code, 204)
@@ -434,7 +431,7 @@ class ClientIpStorageTests(unittest.TestCase):
         # be present; everything else (Content-Type, Set-Cookie, X-*) must not.
         self.assertEqual(headers.pop("Content-Length", None), "0")
         # CORS headers are permitted on a granted origin; Vary supports them.
-        # A granted origin also receives the first-party identity cookie (D38),
+        # A granted origin also receives the first-party identity cookie,
         # which is why that is tolerated here and asserted below.
         if cors:
             headers.pop("Access-Control-Allow-Origin", None)
@@ -468,21 +465,21 @@ class ClientIpStorageTests(unittest.TestCase):
     def test_cookie_domain_comes_from_the_request_host(self):
         """Scoped to the registrable domain so a sibling subdomain shares it."""
         self.assertEqual(
-            passenger_wsgi._registrable_domain("my.herbsworld.net"),
-            ".herbsworld.net")
+            passenger_wsgi._registrable_domain("my.example.com"),
+            ".example.com")
         self.assertEqual(
-            passenger_wsgi._registrable_domain("track.herbsworld.net"),
-            ".herbsworld.net")
+            passenger_wsgi._registrable_domain("track.example.com"),
+            ".example.com")
         # A bare registrable domain has no parent to scope to.
-        self.assertIsNone(passenger_wsgi._registrable_domain("herbsworld.net"))
+        self.assertIsNone(passenger_wsgi._registrable_domain("example.com"))
         # An IP cannot carry a domain cookie.
         self.assertIsNone(passenger_wsgi._registrable_domain("127.0.0.1"))
-        # The override wins, for the multi-part suffixes the guess gets wrong.
+        # The override wins, for multi-part suffixes like co.uk.
         with patch.dict(os.environ,
-                        {"PYTRACKING_COOKIE_DOMAIN": ".herbsworld.net"}):
+                        {"PYTRACKING_COOKIE_DOMAIN": ".example.com"}):
             self.assertEqual(
                 passenger_wsgi._registrable_domain("localhost"),
-                ".herbsworld.net")
+                ".example.com")
 
     def test_rejected_origin_sets_no_cookie(self):
         """A refused request must not be handed any state at all."""
@@ -567,7 +564,7 @@ class ClientIpStorageTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# CORS preflight (Phase 2: the SDK posts cross-origin)
+# CORS preflight
 # ---------------------------------------------------------------------------
 
 class CorsTests(unittest.TestCase):
@@ -607,7 +604,7 @@ class CorsTests(unittest.TestCase):
         self.assertIn("OPTIONS", resp.headers.get("Access-Control-Allow-Methods", ""))
         self.assertIn("Content-Type",
                       resp.headers.get("Access-Control-Allow-Headers", ""))
-        # D21: the framing must survive the CORS headers.
+        # Content-Length: 0 framing must survive the CORS headers.
         self.assertEqual(resp.headers.get("Content-Length"), "0")
         self.assertEqual(resp.data, b"")
 

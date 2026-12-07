@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
--- pytracking - Phase 4: encrypted destination credentials (decision D26).
+-- Encrypted destination credentials.
 --
 -- config_enc holds the Fernet-encrypted JSON. config_json stays for rows
 -- written before this migration; the forwarder prefers config_enc and falls

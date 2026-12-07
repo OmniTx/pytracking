@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Admin authentication: password hashing, sessions, CSRF, login throttling.
 
-Deliberate choices, recorded in DECISIONS D27:
+Design choices:
 
 * argon2id for passwords (``argon2-cffi``), with its parameters left at the
   library defaults rather than hand-tuned.

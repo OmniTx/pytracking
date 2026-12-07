@@ -1,316 +1,315 @@
 # pytracking
 
-Server-side conversion tracking receiver and forwarder built for shared
-hosting: Python 3.12/3.13 on cPanel with Passenger (WSGI), MySQL via
-PyMySQL, Flask, and no Node build step.
+Server-side conversion tracking receiver, admin UI, and async forwarder built
+for **cPanel shared hosting with Python & Flask** (Passenger WSGI + MySQL/MariaDB
+via PyMySQL, no Node build step, no long-running workers, no Docker required).
+Also runs cleanly on any standard Linux, macOS, or Windows Python server.
 
-Sends events from your own page to Meta Conversions API, GA4 Measurement
-Protocol and TikTok Events API, with per-tenant write keys and origin
-allowlists, browser-side PII hashing, and a durable retry queue.
+Captures first-party browser and server-to-server events and forwards them to
+Meta Conversions API, GA4 Measurement Protocol, TikTok Events API, Klaviyo,
+Pinterest, Snapchat, LinkedIn, and Google Ads with per-tenant write keys,
+origin allowlists, browser-side PII hashing, Consent Mode v2 gating, and a
+durable retry queue.
 
-## Status
+## cPanel (Python + Flask + Passenger) setup
 
-**Phases 0-5 complete and accepted on a live cPanel host.**
+Designed for cPanel's **Setup Python App** (Python 3.11–3.13, Passenger WSGI):
 
-| Phase | Scope |
-| --- | --- |
-| 0 | Host validation: Flask on Passenger, health and diagnostics |
-| 1 | Schema and ingestion: tenants, keys, origins, events |
-| 2 | Browser SDK, CORS, browser-side hashing |
-| 3 | Forwarder and Meta / GA4 / TikTok adapters |
-| 4 | Admin UI: setup, events, destinations, deliveries, audit |
-| 5 | Hardening: retention, consent, security review, packaging |
+1. **Create MySQL DB & user** in cPanel -> **MySQL Databases**.
+2. **Clone repo** in **Git Version Control** to `repositories/pytracking`.
+3. **Create Python App** in **Setup Python App**:
+   - **Application root:** `repositories/pytracking`
+   - **Application startup file:** `passenger_wsgi.py`
+   - **Application Entry point:** `application`
+4. **Generate secrets & install deps** via **Execute python script**:
+   - Run `repositories/pytracking/genkeys.py` and add `DB_HOST`, `DB_NAME`,
+     `DB_USER`, `DB_PASSWORD`, `PYTRACKING_IP_SALT`,
+     `PYTRACKING_SESSION_SECRET`, and `PYTRACKING_SECRET_KEY` in Environment
+     variables (click **Update**).
+   - Run `repositories/pytracking/install_deps.py` to install Flask, PyMySQL,
+     argon2-cffi, and cryptography into the app's virtualenv.
+   - If your domain document root is separate from `repositories/pytracking`,
+     copy `deploy/passenger_wsgi.py` into the document root.
+5. **Run migrations** via **Execute python script**:
+   `repositories/pytracking/db/run_migration.py`.
+6. **Open `/admin`** to create your super-admin account, tenant, write key, and
+   allowed origin, then add cron jobs for `forwarder.py` (every minute) and
+   `purge.py` (daily).
 
-Installation: [`INSTALL.md`](INSTALL.md). Deployment layout on this host:
-[`DEPLOY.md`](DEPLOY.md). Every judgement call: [`DECISIONS.md`](DECISIONS.md).
+Full step-by-step cPanel instructions, upgrades, backups, and troubleshooting:
+[`INSTALL.md`](INSTALL.md).
 
-## Quick start
+## Easy CLI install (VPS / local)
+
+Works on Linux, macOS, and Windows with Python 3.10+ and MySQL/MariaDB:
 
 ```sh
-python -m venv venv && source venv/bin/activate   # Windows: venv\Scripts\activate
+git clone https://github.com/OmniTx/pytracking.git
+cd pytracking
+python install.py
+```
+
+`install.py` handles everything in one step:
+
+1. Creates `venv/` and installs `requirements.txt`.
+2. Creates `.env` and automatically generates random values for
+   `PYTRACKING_IP_SALT`, `PYTRACKING_SESSION_SECRET`, and `PYTRACKING_SECRET_KEY`.
+3. Prompts for your MySQL credentials (`DB_HOST`, `DB_NAME`, `DB_USER`,
+   `DB_PASSWORD`) and runs `db/run_migration.py`.
+
+For non-interactive / scripted setups:
+
+```sh
+python install.py --yes --db-host localhost --db-name pytracking --db-user pytracking_user --db-password 'your-password'
+```
+
+Then start the app and open `/admin` in your browser to finish the first-time
+setup wizard (creates your super-admin account, first tenant, write key, and
+allowed origin):
+
+```sh
+# Linux / macOS
+venv/bin/python passenger_wsgi.py
+
+# Windows
+venv\Scripts\python passenger_wsgi.py
+```
+
+For shared cPanel hosting (no terminal / Passenger setup), see
+[`INSTALL.md`](INSTALL.md).
+
+## Manual setup
+
+```sh
+python -m venv venv
+source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
+cp .env.example .env            # Fill in DB_* and secrets (or run: python genkeys.py)
 python db/run_migration.py
 python passenger_wsgi.py
 ```
 
-Then seed a tenant, key and origin (`README` → Database setup below) and open
-`/admin` for the setup wizard.
+`passenger_wsgi.py`, `forwarder.py`, `purge.py`, and `db/run_migration.py`
+automatically load `.env` from the repository root when variables are not
+already set in the process environment.
 
 ## Layout
 
 ```
-passenger_wsgi.py       WSGI entry point (Passenger), defines `application`
-forwarder.py            One forwarder pass, started by cron
-purge.py                One retention pass, started by cron
-genkeys.py              Generate the two admin secrets
-install_deps.py         Install requirements into the app venv
-diagnose.py             Environment/queue inspection (not served)
-acceptance.py           End-to-end check over real HTTP (not served)
+install.py              One-step cross-platform installer
+passenger_wsgi.py       WSGI entry point (defines `application`) and receiver
+forwarder.py            One forwarder pass (run via cron)
+purge.py                One retention pass (run via cron)
+genkeys.py              Generate IP salt, session secret, and Fernet key
+install_deps.py         Install requirements into the active cPanel venv
+diagnose.py             Environment and queue inspection script
+acceptance.py           End-to-end HTTP verification script
 requirements.txt        Pinned dependencies
-tracker/adapters/       Adapter base + meta, ga4, tiktok
-tracker/forwarder.py    Queue logic: claim, send, back off, dead-letter
-tracker/retention.py    Retention window and purge policy
-tracker/store.py        MySQL store for the forwarder
-tracker/admin*.py       Admin blueprint and stores
-db/migrations/          Numbered schema migrations, applied in order
-db/run_migration.py     Applies migrations (all of them by default)
-static/pytracking.js    Browser SDK
-static/test.html        SDK test page
-tests/                  Offline tests, no network beyond 127.0.0.1
-INSTALL.md              cPanel install, upgrade and backup guide
-DEPLOY.md               The live layout on this host, and why
-SECURITY.md             What is protected, and the hardening checklist
-CONTRIBUTING.md         How to work on this
-DECISIONS.md            Ambiguities resolved and open questions
-CHANGELOG.md            Change history
+tracker/                Core app: admin blueprint, store, crypto, forwarder, adapters
+tracker/adapters/       Built-in provider adapters and base class
+db/migrations/          Idempotent numbered SQL migrations
+db/run_migration.py     Applies migrations in filename order
+static/pytracking.js    Zero-dependency browser SDK
+static/test.html        Interactive SDK test page
+tests/                  Offline unittest suite (no live DB or network needed)
+deploy/passenger_wsgi.py Bootstrap file for cPanel separate-docroot setups
+INSTALL.md              cPanel install, upgrade, and backup guide
+SECURITY.md             Security model and hardening checklist
+CONTRIBUTING.md         How to contribute
 ```
 
 ## Configuration
 
-All secrets come from environment variables. Copy `.env.example` to `.env`
-and fill in real values. `.env` is git-ignored and must never be committed.
-
-| Variable            | Purpose                                          |
-| ------------------- | ------------------------------------------------ |
-| `DB_HOST`           | MySQL host                                       |
-| `DB_NAME`           | Database name                                    |
-| `DB_USER`           | Database user                                    |
-| `DB_PASSWORD`       | Database password                                |
-| `PYTRACKING_IP_SALT`| HMAC salt for client-IP hashing (keep secret)    |
-| `PYTRACKING_SESSION_SECRET` | Signs the admin session cookie; 32+ chars |
-| `PYTRACKING_SECRET_KEY` | Fernet key encrypting destination credentials |
-
-Generate a salt with:
-
-```sh
-python -c "import secrets; print(secrets.token_hex(32))"
-```
-
-## Database setup
-
-```sh
-python db/run_migration.py
-```
-
-The SQL file defaults to `db/migrations/001_init.sql` (resolved relative to
-the script), so this also works from a hosting panel that accepts only a
-script path. The migration is idempotent (`CREATE TABLE IF NOT EXISTS`) and
-never drops data. Then insert a tenant, a write key, and at least one allowed
-origin:
-
-```sql
-INSERT INTO tenants (name, slug, status) VALUES ('Demo', 'demo', 'active');
-INSERT INTO tenant_keys (tenant_id, write_key, active)
-    VALUES (1, 'demo-write-key', 1);
-INSERT INTO tenant_origins (tenant_id, origin)
-    VALUES (1, 'https://demo.example.com');
-```
-
-## Running the checks
-
-```sh
-python -m venv venv
-# Windows: venv\Scripts\activate
-# Linux/macOS: source venv/bin/activate
-pip install -r requirements.txt
-
-# Run the offline test suite (mocks DB and outbound calls, no network)
-python -m unittest discover -s tests -v
-
-# Start the dev server (not for production; Passenger serves passenger_wsgi.py)
-python passenger_wsgi.py
-```
-
-With the server running:
-
-```sh
-# 204 for a valid event; 204 silently for bad key/origin; 400 bad fields;
-# 413 for bodies over 16 KB
-curl -i -X POST http://127.0.0.1:5000/api/v2/ev \
-  -H 'Content-Type: application/json' \
-  -H 'Origin: https://demo.example.com' \
-  -d '{"wk":"demo-write-key","event_id":"evt-1","name":"page_view"}'
-
-curl http://127.0.0.1:5000/healthz            # {"ok":true}
-curl -i http://127.0.0.1:5000/diag/no-content # 204, Content-Length: 0
-```
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `DB_HOST` | Yes | MySQL host (usually `localhost`) |
+| `DB_NAME` | Yes | Database name |
+| `DB_USER` | Yes | Database user |
+| `DB_PASSWORD` | Yes | Database password |
+| `PYTRACKING_IP_SALT` | Yes | HMAC salt for client-IP hashing |
+| `PYTRACKING_SESSION_SECRET` | Yes | Signs admin session cookies (32+ chars) |
+| `PYTRACKING_SECRET_KEY` | Yes | Fernet key encrypting destination credentials at rest |
+| `PYTRACKING_RETENTION_DAYS` | No | Days of history kept by `purge.py` (default `90`) |
+| `PYTRACKING_COOKIE_DOMAIN` | No | Override cookie domain for multi-part TLDs (e.g. `.example.co.uk`) |
+| `PYTRACKING_SDK_PATH` | No | Custom URL path alias for the browser SDK (default `/m/sdk.js`, `/sdk.js`) |
+| `PYTRACKING_COLLECT_PATH` | No | Custom URL path alias for the collector (default `/c/ev`) |
+| `PYTRACKING_INSECURE_COOKIES` | No | Set to `1` only for local HTTP-only testing without HTTPS |
+| `PYTRACKING_DEBUG` | No | Set to `1` to write receiver tracebacks to `pytracking-debug.log` |
 
 ## Routes
 
 | Route | Purpose |
 | --- | --- |
-| `POST /api/v2/ev` | event receiver (204 on success and on silent rejects) |
+| `POST /api/v2/ev` | Event receiver (`204` on success and silent rejects; aliased at `/c/ev`) |
 | `OPTIONS /api/v2/ev` | CORS preflight for browser clients |
-| `GET /healthz` | health check, `{"ok": true}` |
-| `GET /` | landing page with build marker and env-var presence |
-| `GET /static/pytracking.js` | browser SDK |
-| `GET /static/test.html` | SDK test page |
-| `GET /diag/no-content` | confirms the host accepts our 204 framing |
-
-Public diagnostics `/diag/db` and `/diag/outbound` were removed before Phase 2
-because they exposed database and egress status; see `DECISIONS.md` D23.
+| `POST /api/v2/wh/<provider>` | Signed webhook receiver (`shopify`, `woocommerce`, `stripe`, `generic`) |
+| `GET /healthz` | Health check (`{"ok": true}`) |
+| `GET /` | Status page (build marker, env-var presence, admin status) |
+| `GET /admin` | Admin console (Overview + EMQ, Events, Deliveries, Live Debugger, Destinations, Sources & SDK, System Health) |
+| `GET /static/pytracking.js` | Browser SDK (also served at `/m/sdk.js` and `/sdk.js`) |
+| `GET /static/test.html` | Interactive SDK test page |
+| `GET /diag/no-content` | Confirms host proxy accepts framed `204` responses |
 
 ## Browser SDK
 
 ```html
-<script src="https://my.herbsworld.net/static/pytracking.js"></script>
+<script src="https://track.example.com/static/pytracking.js"></script>
 <script>
   pytracking.init({
-    url: "https://my.herbsworld.net/api/v2/ev",
+    url: "https://track.example.com/api/v2/ev",
     writeKey: "wk_...",          // tenant write key
     consent: true                // optional; sent as consent_state
   });
   pytracking.addToCart({ value: 19.5, currency: "EUR", email: "a@b.c" });
-  pytracking.purchase({ value: 49.99, currency: "USD",
-                        email: "a@b.c", phone: "+1 555 0100" });
+  pytracking.purchase({
+    value: 49.99,
+    currency: "USD",
+    email: "a@b.c",
+    phone: "+1 555 0100"
+  });
 </script>
 ```
 
-`init()` sends a `page_view` automatically unless `autoPageView: false`.
-Email and phone are SHA-256 hashed in the browser, so raw values are never
-transmitted. The receiver only accepts origins listed in `tenant_origins` for
-that tenant; see `DECISIONS.md` D24 for the CORS policy and payload shape.
+`init()` sends a `page_view` automatically unless `autoPageView: false`. Email,
+phone, first name, and last name are SHA-256 hashed in the browser so raw
+values are never transmitted. Browser requests are accepted only from origins
+listed in `tenant_origins` for that tenant.
 
-## Admin
+Pass `dataLayer: true` in `pytracking.init()` to push events with `pt_event_id`
+into `window.dataLayer` for Google Tag Manager, or use the returned `event_id`
+from `pytracking.track()` / `pytracking.purchase()` to deduplicate alongside
+browser pixels (`fbq`).
 
-Served at `/admin` on the same app. On a fresh install it redirects to a
-setup wizard that creates the first tenant, its write key and origin, and a
-super-admin account.
+## WooCommerce + GTM integration
+
+A ready-to-install single-file WordPress plugin lives at
+`integrations/woocommerce/pytracking-woocommerce.php` (also downloadable directly
+from **Admin -> Sources & SDK -> WooCommerce & GTM**):
+
+- Tracks `page_view`, `view_item`, `add_to_cart` (including AJAX), `checkout`,
+  and `purchase` with deterministic `event_id` (`wc-<order_id>`).
+- SHA-256 hashes billing email, phone, first name, and last name before sending.
+- Syncs `pt_event_id` to GTM `dataLayer` and passes `{eventID}` to `fbq()` when
+  Meta Pixel is present so browser + server events deduplicate cleanly.
+- Supports direct server-to-server order completion hooks and/or WooCommerce
+  webhooks (`/api/v2/wh/woocommerce?wk=sk_...`).
+
+## Admin UI
+
+Served at `/admin`. On a fresh install it redirects to a setup wizard that
+creates the first tenant, its write key and allowed origin, and a `super_admin`
+account.
 
 - Users are scoped to a tenant; `super_admin` accounts span tenants.
-- Passwords are argon2id. Every state-changing form carries a CSRF token.
+- Passwords use argon2id; every state-changing form carries a CSRF token.
 - Sign-in is throttled per email and per hashed client IP.
-- Event hashes are shown truncated, credentials only as `set`.
-- Destinations can be tested with one synthetic event from the UI.
+- Event hashes are masked in the UI; provider tokens are stored encrypted and
+  displayed only as `set`.
+- Destinations can be tested with a synthetic event directly from the UI.
 
-`PYTRACKING_SESSION_SECRET` and `PYTRACKING_SECRET_KEY` are required; without
-them `/admin` returns 503 explaining which is missing. Losing
-`PYTRACKING_SECRET_KEY` makes stored provider credentials unreadable — the
-forwarder dead-letters rather than crashing, but the tokens must be re-entered.
+Losing `PYTRACKING_SECRET_KEY` makes stored provider credentials unreadable
+(the forwarder dead-letters deliveries rather than crashing, and tokens must
+be re-entered).
 
-## Forwarder
+## Forwarder and cron
 
-The receiver never calls a provider. `forwarder.py` does all outbound work and
-is meant to be started by cron every minute:
+The receiver never calls external APIs. `forwarder.py` handles all outbound
+deliveries and is designed to run every minute via cron:
 
 ```sh
-python forwarder.py                  # one pass
+python forwarder.py                  # one pass (default batch 50)
 python forwarder.py --limit 100      # claim more per pass
 ```
 
-One pass materialises missing deliveries, claims what is due, sends, retries
-with exponential backoff, and dead-letters after the attempt limit. Delivery
-rows live in the `deliveries` table; provider settings in `destinations`:
+One pass materialises pending deliveries, claims due rows with a per-run lock,
+sends to each active destination, retries transient failures with exponential
+backoff, and dead-letters after the attempt limit.
 
-```sql
-INSERT INTO destinations (tenant_id, type, name, config_json, active) VALUES
-  (1, 'meta', 'live', JSON_OBJECT(
-     'pixel_id', '1234567890', 'access_token', 'EAAB...'), 1),
-  (1, 'ga4', 'live', JSON_OBJECT(
-     'measurement_id', 'G-XXXXXXX', 'api_secret', '...'), 1);
+`purge.py` deletes delivered history older than `PYTRACKING_RETENTION_DAYS`
+(default `90`) while preserving pending and dead-letter rows:
+
+```sh
+python purge.py --dry-run    # report the window, delete nothing
+python purge.py              # delete one bounded batch
 ```
 
 ## Adapters
 
 | Type | Endpoint | Notes |
 | --- | --- | --- |
-| `meta` | Conversions API | retries rate-limit codes; `fbc` built from `fbclid` |
-| `ga4` | Measurement Protocol | IP sent as `ip_override` |
-| `tiktok` | Events API 1.3 | reads its code from the body |
-| `klaviyo` | Events API | needs a hashed email on the event |
+| `meta` | Conversions API | Retries rate-limit codes; `fbc` built from `fbclid` |
+| `ga4` | Measurement Protocol | Client IP sent as `ip_override` |
+| `tiktok` | Events API 1.3 | Reads status code from response body |
+| `klaviyo` | Events API | Requires a hashed email on the event |
 | `pinterest` | Conversions API v5 | |
 | `snap` | Marketing API v2 | |
-| `linkedin` | Marketing API | needs an email or an IP |
-| `google_ads` | `uploadClickConversions` | withheld with no `gclid` |
+| `linkedin` | Marketing API | Requires an email or an IP |
+| `google_ads` | `uploadClickConversions` | Withheld when `gclid` is absent |
 
-Private adapters can be installed under the `tracker.adapters` entry point; the
-core never imports them.
+Private adapters can be installed via the `tracker.adapters` Python entry-point
+group without modifying core code.
 
-**The last five are written to their providers' published documentation and have
-not been run against a live account.** Their tests assert request shape, not
-provider acceptance. Verify with a real credential before trusting one, and read
-`last_error` on a failed delivery rather than assuming the adapter is correct.
+> **Note:** `klaviyo`, `pinterest`, `snap`, `linkedin`, and `google_ads` were
+> written to their providers' published specifications and have not been run
+> against live accounts. Test with real credentials and inspect `last_error` in
+> the delivery queue before relying on them in production.
 
 ## Consent
 
-Two separate mechanisms, because Google split the concept:
+Two mechanisms are supported:
 
-**The blunt switch.** A stored `consent_state` of **0** stops the forwarder
-entirely: the delivery is closed as `suppressed`. `NULL` still forwards.
+- **Global switch (`consent_state`):** Setting `consent: false` in the SDK
+  stores `consent_state = 0`, which stops forwarding for all destinations. `NULL`
+  still forwards.
+- **Consent Mode v2 (`consent` map):** Signals `ad_storage`, `ad_user_data`,
+  `ad_personalization`, and `analytics_storage` (`granted` or `denied`). A
+  `denied` signal withholds the event from destinations that depend on it
+  (`ad_user_data` for ad platforms, `analytics_storage` for GA4) and marks the
+  delivery `suppressed` rather than failed.
 
-**Consent Mode v2.** A `consent` map with any of `ad_storage`, `ad_user_data`,
-`ad_personalization`, `analytics_storage` set to `granted` or `denied`. A
-`denied` signal withholds the event from the destinations that depend on it —
-`ad_user_data` for the ad platforms, `analytics_storage` for GA4. A signal that
-was never sent does not withhold anything.
+## Server-to-server & webhooks
 
-A withheld event is not an error: it gets its own `suppressed` status, so it is
-never retried and does not appear in the dead-letter queue.
-
-## Server-to-server
-
-A browser key is checked against the origin allowlist. A **server key** has no
-origin, so it signs instead:
+A browser key (`wk_...`) validates the `Origin` header. A server key
+(`sk_...`, created in **Admin -> Sources & SDK**) authenticates via HMAC-SHA256:
 
 ```sh
 TS=$(date +%s)
-BODY='{"event_id":"ord-1042","name":"purchase","custom_data":{"value":49.99,"currency":"USD"}}'
+BODY='{"wk":"sk_...","event_id":"ord-1042","name":"purchase","custom_data":{"value":49.99,"currency":"USD"}}'
 SIG=$(printf '%s' "$TS.$BODY" | openssl dgst -sha256 -hmac "$SECRET" -hex | awk '{print $2}')
 
-curl -X POST https://my.herbsworld.net/api/v2/ev \
+curl -X POST https://track.example.com/api/v2/ev \
   -H "Content-Type: application/json" \
   -H "X-PT-Timestamp: $TS" \
   -H "X-PT-Signature: $SIG" \
   --data "$BODY"
 ```
 
-The timestamp is part of the signed text and must be within five minutes, so a
-captured request cannot be replayed. Generate a server key in admin → Settings;
-the secret is shown once.
+Timestamps must be within 5 minutes of server time to prevent replay.
 
-## Retention
+**Commerce webhooks** can also post directly to `/api/v2/wh/<provider>?wk=sk_...`
+using your `sk_...` signing secret:
 
-`purge.py` deletes history older than `PYTRACKING_RETENTION_DAYS` (default 90),
-run by cron:
+- `shopify` (`X-Shopify-Hmac-Sha256`)
+- `woocommerce` (`X-WC-Webhook-Signature`)
+- `stripe` (`Stripe-Signature`)
+- `generic` (`X-PT-Timestamp` + `X-PT-Signature`)
+
+Customer emails and phones are SHA-256 hashed on ingest before storage.
+
+## Running tests
+
+The test suite runs completely offline (MySQL and HTTP calls are faked/local):
 
 ```sh
-python purge.py --dry-run    # report the window, delete nothing
-python purge.py              # one batch
+python -m unittest discover -s tests -v
 ```
 
-- **Delivered** deliveries are deleted with their events.
-- **Dead** and **pending** deliveries are always kept: a dead letter is the
-  only record of a failure, and a pending row is unsent work.
-- Events are deleted only once they have no delivery left, so nothing the
-  forwarder still needs can disappear.
-- One bounded batch per run; it says whether more remains.
-
-## The blunt consent switch
-
-Separate from Consent Mode above: a stored `consent_state` of **0** stops the
-forwarder regardless of destination. `NULL` means the site supplied no signal
-and still forwards. Set it from the SDK with `consent: false` when a visitor
-refuses everything.
-
-## Deployment
-
-cPanel/Passenger deployment is documented in `DEPLOY.md`: the live layout, why
-you must never press Save in the Python panel, and how to verify the startup
-file after a pull.
-
-On cPanel, Passenger loads `passenger_wsgi.py` and uses the `application`
-object as the WSGI entry point.
-
-## Acceptance testing
-
-`acceptance.py` posts real HTTP to a deployed URL and verifies the whole path
-through Passenger, the proxies and MySQL. Run it against staging:
+To run end-to-end checks against a live server and database:
 
 ```sh
-PYTRACKING_BASE_URL=https://staging.example.net python acceptance.py
+PYTRACKING_BASE_URL=https://staging.example.com python acceptance.py
 ```
 
 ## License
 
-Apache License 2.0. See `LICENSE` and `NOTICE`. Every source file carries an
-SPDX header. Commits require a DCO sign-off (`git commit -s`).
+Apache License 2.0. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).

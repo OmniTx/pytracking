@@ -4,7 +4,7 @@
 Deletes event and delivery history older than a configured window. Intended
 for cron, like the forwarder: it runs one pass and exits.
 
-Chosen policy (decision D33):
+Retention policy:
 
 * **events** and their **deliveries** older than ``retention_days`` (default
   90) are removed, so the receiver's table does not grow without bound;

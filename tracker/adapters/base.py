@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Adapter base class and the shared HTTP helper.
 
-An adapter does three things, per plan.md Phase 3:
+An adapter does three things:
 
     map(event)               -> provider-shaped payload
     send(payload)            -> (status_code, body_text)
@@ -109,6 +109,7 @@ class Adapter:
 # require Meta's vocabulary share this table; GA4 keeps the internal names.
 META_EVENT_NAMES = {
     "page_view": "PageView",
+    "view_item": "ViewContent",
     "add_to_cart": "AddToCart",
     "checkout": "InitiateCheckout",
     "purchase": "Purchase",
@@ -116,6 +117,7 @@ META_EVENT_NAMES = {
 
 TIKTOK_EVENT_NAMES = {
     "page_view": "ViewContent",
+    "view_item": "ViewContent",
     "add_to_cart": "AddToCart",
     "checkout": "InitiateCheckout",
     "purchase": "CompletePayment",
@@ -152,7 +154,7 @@ def event_time(event):
     return int(event.get("received_at_unix") or 0)
 
 
-# -- match-quality helpers (D37) ------------------------------------------
+# -- match-quality helpers ------------------------------------------------
 #
 # Every provider wants an IP, a user agent, and a click id. They arrive in
 # different places depending on how the event was captured: a browser SDK call
@@ -163,10 +165,8 @@ def event_time(event):
 def client_ip(event):
     """The visitor's address in clear, or None.
 
-    ``client_ip`` is a column added in migration 005. It supersedes the
-    hash-only rule of D10 at the owner's explicit direction: Meta and GA4 both
-    use the address as a match key. Rows written before the migration have
-    NULL here, which providers accept.
+    ``client_ip`` is stored so providers like Meta and GA4 can use it as a match
+    key. Rows written before migration 005 have NULL here, which providers accept.
     """
     value = event.get("client_ip")
     return value if value else None
@@ -234,6 +234,6 @@ def consent_denied(event, purpose):
 
     ``'denied'`` blocks; a missing signal does not. Missing means the site never
     asked, and treating silence as refusal would stop forwarding for every site
-    that has not adopted Consent Mode - the same reasoning as D34.
+    that has not adopted Consent Mode.
     """
     return consent_signals(event).get(purpose) == "denied"

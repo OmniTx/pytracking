@@ -1,99 +1,260 @@
 {% extends "admin/base.html" %}
 {# SPDX-License-Identifier: Apache-2.0 #}
-{% block title %}Settings · pytracking{% endblock %}
+{% block title %}Sources & SDK · pytracking{% endblock %}
 {% block body %}
-<h1>Settings</h1>
-{% if tenant %}
-<p class="muted">{{ tenant.name }} · <code>{{ tenant.slug }}</code></p>
-{% endif %}
+<div class="page-head">
+  <div>
+    <h1>Sources &amp; SDK</h1>
+    <p class="subtitle">{{ tenant.name }} · <code>{{ tenant.slug }}</code> — keys, WooCommerce + GTM integration, CORS origins, and first-party loader.</p>
+  </div>
+</div>
 
 {% if new_key %}
 <div class="notice notice-success">
-  New {{ new_key_kind }} key — copy it now, it is not shown again:
-  <br><code class="key-reveal">{{ new_key }}</code>
+  <strong>New {{ new_key_kind }} key generated</strong> — copy it now, it is not shown again:
+  <code class="key-reveal">{{ new_key }}</code>
   {% if new_key_secret %}
-  <br>Signing secret (server keys only):
-  <br><code class="key-reveal">{{ new_key_secret }}</code>
-  <p class="hint">Sign <code>timestamp + "." + raw_body</code> with HMAC-SHA256
-  and send <code>X-PT-Timestamp</code> and <code>X-PT-Signature</code>. Requests
-  more than 5 minutes off the server clock are refused.</p>
+  <div style="margin-top:.65rem">Signing secret (used for server-to-server &amp; webhook HMAC verification):</div>
+  <code class="key-reveal">{{ new_key_secret }}</code>
+  <p class="hint">For server-to-server calls, sign <code>timestamp + "." + raw_body</code> with HMAC-SHA256 and pass <code>X-PT-Timestamp</code> and <code>X-PT-Signature</code>. For WooCommerce/Shopify/Stripe webhooks, paste this secret as the webhook signing secret.</p>
   {% endif %}
 </div>
 {% endif %}
 
-<div class="panel">
-  <h2>Write keys</h2>
-  <table class="table">
-    <thead><tr><th>Key</th><th>Kind</th><th>Active</th><th>Created</th><th></th></tr></thead>
-    <tbody>
-      {% for key in keys %}
-      <tr>
-        <td><code>{{ key.masked }}</code></td>
-        <td><span class="pill pill-{{ 'active' if key.kind == 'browser' else 'disabled' }}">{{ key.kind }}</span></td>
-        <td><span class="pill pill-{{ 'active' if key.active else 'disabled' }}">{{ 'yes' if key.active else 'no' }}</span></td>
-        <td class="muted">{{ key.created_at }}</td>
-        <td>
-          <form method="post" action="{{ url_for('admin.key_toggle', key_id=key.id) }}" class="inline">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <button class="btn btn-ghost" type="submit">{{ 'Disable' if key.active else 'Enable' }}</button>
-          </form>
-        </td>
-      </tr>
-      {% else %}
-      <tr><td colspan="5" class="empty">No keys.</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  <form method="post" action="{{ url_for('admin.key_new') }}" class="inline">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <button class="btn" type="submit">Generate a browser key</button>
-  </form>
-  <form method="post" action="{{ url_for('admin.key_new') }}" class="inline">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <input type="hidden" name="kind" value="server">
-    <button class="btn btn-ghost" type="submit">Generate a server key</button>
-  </form>
-  <p class="hint">A browser key is used by the SDK and is checked against the
-  allowed origins. A server key signs its requests instead, for PHP, a server
-  container, or a webhook — no origin check, because a server has no origin.</p>
+<div class="tabs" id="settings-tabs">
+  <button type="button" class="tab active" data-tab="keys">Keys &amp; Webhooks</button>
+  <button type="button" class="tab" data-tab="woo">WooCommerce &amp; GTM</button>
+  <button type="button" class="tab" data-tab="origins">Allowed Origins</button>
+  <button type="button" class="tab" data-tab="sdk">Browser SDK &amp; Stealth Loader</button>
+  <button type="button" class="tab" data-tab="proxy">First-Party Proxy</button>
 </div>
 
-<div class="panel">
-  <h2>Allowed origins</h2>
-  <table class="table">
-    <thead><tr><th>Origin</th><th></th></tr></thead>
-    <tbody>
-      {% for origin in origins %}
-      <tr>
-        <td><code>{{ origin.origin }}</code></td>
-        <td>
-          <form method="post" action="{{ url_for('admin.origin_delete', origin_id=origin.id) }}" class="inline">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <button class="btn btn-ghost" type="submit">Remove</button>
-          </form>
-        </td>
-      </tr>
-      {% else %}
-      <tr><td colspan="2" class="empty">No origins — the receiver will reject everything.</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  <form method="post" action="{{ url_for('admin.origin_new') }}" class="inline">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <input name="origin" placeholder="https://shop.example.com" required>
-    <button class="btn" type="submit">Add origin</button>
-  </form>
-  <p class="hint">Exact scheme, host and port. No trailing slash.</p>
+<div data-tab-panel="keys">
+  <div class="panel">
+    <div class="panel-head">
+      <h2>Write &amp; Server Keys</h2>
+      <div class="actions">
+        <form method="post" action="{{ url_for('admin.key_new') }}" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="tenant" value="{{ tenant.id }}">
+          <button class="btn btn-sm" type="submit">+ Browser key</button>
+        </form>
+        <form method="post" action="{{ url_for('admin.key_new') }}" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="tenant" value="{{ tenant.id }}">
+          <input type="hidden" name="kind" value="server">
+          <button class="btn btn-ghost btn-sm" type="submit">+ Server / Webhook key</button>
+        </form>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>Key</th><th>Kind</th><th>Active</th><th>Created</th><th></th></tr></thead>
+        <tbody>
+          {% for key in keys %}
+          <tr>
+            <td><code>{{ key.masked }}</code></td>
+            <td><span class="pill pill-{{ 'active' if key.kind == 'browser' else 'meta' }}">{{ key.kind }}</span></td>
+            <td><span class="pill pill-{{ 'active' if key.active else 'disabled' }}">{{ 'yes' if key.active else 'no' }}</span></td>
+            <td class="muted">{{ key.created_at }}</td>
+            <td>
+              <form method="post" action="{{ url_for('admin.key_toggle', key_id=key.id) }}" class="inline">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="tenant" value="{{ tenant.id }}">
+                <button class="btn btn-ghost btn-sm" type="submit">{{ 'Disable' if key.active else 'Enable' }}</button>
+              </form>
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="5" class="empty">No keys created yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="hint">Browser keys (<code>wk_...</code>) validate the request <code>Origin</code>. Server keys (<code>sk_...</code>) authenticate via HMAC-SHA256 for backend APIs and commerce webhooks.</p>
+  </div>
+
+  <div class="panel">
+    <h2>Webhook Endpoints</h2>
+    <p class="hint">Point your store's order/payment webhooks to one of these URLs using a <code>sk_...</code> server key and its signing secret:</p>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>Platform</th><th>Endpoint URL</th><th>Signature Header</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><span class="pill pill-meta">woocommerce</span></td>
+            <td><code>{{ request.url_root }}api/v2/wh/woocommerce?wk=sk_...</code></td>
+            <td class="muted"><code>X-WC-Webhook-Signature</code></td>
+          </tr>
+          <tr>
+            <td><span class="pill pill-active">shopify</span></td>
+            <td><code>{{ request.url_root }}api/v2/wh/shopify?wk=sk_...</code></td>
+            <td class="muted"><code>X-Shopify-Hmac-Sha256</code></td>
+          </tr>
+          <tr>
+            <td><span class="pill pill-google_ads">stripe</span></td>
+            <td><code>{{ request.url_root }}api/v2/wh/stripe?wk=sk_...</code></td>
+            <td class="muted"><code>Stripe-Signature</code></td>
+          </tr>
+          <tr>
+            <td><span class="pill">generic</span></td>
+            <td><code>{{ request.url_root }}api/v2/wh/generic?wk=sk_...</code></td>
+            <td class="muted"><code>X-PT-Timestamp</code> + <code>X-PT-Signature</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
 </div>
 
-<div class="panel">
-  <h2>Snippet</h2>
-  <pre class="payload">&lt;script src="{{ request.url_root }}static/pytracking.js"&gt;&lt;/script&gt;
+<div data-tab-panel="woo" class="hidden">
+  <div class="grid-2">
+    <div class="panel">
+      <div class="panel-head">
+        <h2>WooCommerce Plugin (1-File Install)</h2>
+        <a class="btn btn-sm" href="{{ url_for('admin.download_woocommerce_plugin') }}">Download .php plugin</a>
+      </div>
+      <p class="hint">Install <code>pytracking-woocommerce.php</code> in <code>wp-content/plugins/pytracking-woocommerce/</code>, activate it, and go to <strong>WooCommerce &rarr; pytracking</strong>:</p>
+      <ol style="padding-left:1.25rem;margin:.5rem 0">
+        <li>Paste <strong>Server URL</strong>: <code>{{ request.url_root.rstrip('/') }}</code></li>
+        <li>Paste your <code>wk_...</code> Browser Write Key and add your store origin under <strong>Allowed Origins</strong>.</li>
+        <li>Enable <strong>GTM dataLayer</strong> &amp; <strong>Meta Pixel Deduplication</strong> so browser pixels and server events share the exact same <code>event_id</code> (<code>wc-&lt;order_id&gt;</code> on purchases).</li>
+        <li>Optional: add your <code>sk_...</code> Server Key + Secret (or a WooCommerce webhook to <code>/api/v2/wh/woocommerce?wk=sk_...</code>) so paid orders always fire even if the buyer closes the browser.</li>
+      </ol>
+    </div>
+
+    <div class="panel">
+      <h2>GTM + Browser Pixel Deduplication</h2>
+      <p class="hint">When <code>dataLayer: true</code> is enabled in <code>pytracking.init()</code>, every tracked event pushes <code>pt_event_id</code> to <code>window.dataLayer</code> and returns the <code>event_id</code> synchronously:</p>
+      <div class="code-block">
+        <button class="copy-btn" type="button" data-copy-target="snippet-gtm">Copy</button>
+        <pre class="payload" id="snippet-gtm">&lt;script src="{{ request.url_root }}m/sdk.js"&gt;&lt;/script&gt;
+&lt;script&gt;
+pytracking.init({
+  url: "{{ request.url_root }}c/ev",
+  writeKey: "&lt;your wk_ key&gt;",
+  dataLayer: true
+});
+// Example dual-tracking with Meta Pixel (zero double-counting):
+var eid = pytracking.purchase({ value: 49.99, currency: "USD", email: "buyer@example.com" });
+if (window.fbq) fbq("track", "Purchase", { value: 49.99, currency: "USD" }, { eventID: eid });
+&lt;/script&gt;</pre>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div data-tab-panel="origins" class="hidden">
+  <div class="panel">
+    <h2>Allowed Origins (CORS)</h2>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>Origin</th><th></th></tr></thead>
+        <tbody>
+          {% for origin in origins %}
+          <tr>
+            <td><code>{{ origin.origin }}</code></td>
+            <td>
+              <form method="post" action="{{ url_for('admin.origin_delete', origin_id=origin.id) }}" class="inline">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="tenant" value="{{ tenant.id }}">
+                <button class="btn btn-ghost btn-sm" type="submit">Remove</button>
+              </form>
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="2" class="empty">No origins — browser events will be silently rejected.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <form method="post" action="{{ url_for('admin.origin_new') }}" class="filters" style="margin-top:1rem">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="tenant" value="{{ tenant.id }}">
+      <input name="origin" placeholder="https://shop.example.com" required style="min-width:18rem">
+      <button class="btn" type="submit">Add origin</button>
+    </form>
+    <p class="hint">Exact scheme, host, and port with no trailing slash (e.g. <code>https://shop.example.com</code>).</p>
+  </div>
+</div>
+
+<div data-tab-panel="sdk" class="hidden">
+  <div class="grid-2">
+    <div class="panel">
+      <h2>Standard Browser SDK</h2>
+      <p class="hint">Standard endpoint paths. Email, phone, first name, and last name are SHA-256 hashed in the browser before leaving the page.</p>
+      <div class="code-block">
+        <button class="copy-btn" type="button" data-copy-target="snippet-std">Copy</button>
+        <pre class="payload" id="snippet-std">&lt;script src="{{ request.url_root }}static/pytracking.js"&gt;&lt;/script&gt;
 &lt;script&gt;
 pytracking.init({
   url: "{{ request.url_root }}api/v2/ev",
-  writeKey: "&lt;your write key&gt;"
+  writeKey: "&lt;your wk_ key&gt;"
 });
 &lt;/script&gt;</pre>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Stealth / Custom Loader</h2>
+      <p class="hint">Uses neutral paths (<code>/m/sdk.js</code> &amp; <code>/c/ev</code>) to reduce ad-blocker false positives. You can also set <code>PYTRACKING_SDK_PATH</code> and <code>PYTRACKING_COLLECT_PATH</code>.</p>
+      <div class="code-block">
+        <button class="copy-btn" type="button" data-copy-target="snippet-stealth">Copy</button>
+        <pre class="payload" id="snippet-stealth">&lt;script src="{{ request.url_root }}m/sdk.js"&gt;&lt;/script&gt;
+&lt;script&gt;
+pytracking.init({
+  url: "{{ request.url_root }}c/ev",
+  writeKey: "&lt;your wk_ key&gt;"
+});
+&lt;/script&gt;</pre>
+      </div>
+    </div>
+  </div>
 </div>
+
+<div data-tab-panel="proxy" class="hidden">
+  <div class="grid-2">
+    <div class="panel">
+      <h2>cPanel <code>.htaccess</code> Same-Origin Proxy</h2>
+      <p class="hint">Place in your storefront's <code>.htaccess</code> (if Apache <code>mod_proxy</code> is enabled) so requests go to <code>https://shop.example.com/metrics/*</code> first-party:</p>
+      <div class="code-block">
+        <button class="copy-btn" type="button" data-copy-target="proxy-htaccess">Copy</button>
+        <pre class="payload" id="proxy-htaccess">RewriteEngine On
+RewriteRule ^metrics/sdk\.js$ {{ request.url_root }}m/sdk.js [P,L]
+RewriteRule ^metrics/ev$ {{ request.url_root }}c/ev [P,L]</pre>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Cloudflare Worker Proxy</h2>
+      <p class="hint">Route <code>shop.example.com/metrics/*</code> through Cloudflare Workers to your pytracking host for true same-origin cookies:</p>
+      <div class="code-block">
+        <button class="copy-btn" type="button" data-copy-target="proxy-cf">Copy</button>
+        <pre class="payload" id="proxy-cf">export default {
+  async fetch(request) {
+    const url = new URL(request.url);
+    const target = "{{ request.url_root.rstrip('/') }}" + url.pathname.replace(/^\/metrics/, "");
+    return fetch(new Request(target, request));
+  }
+};</pre>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var tabs = document.querySelectorAll("#settings-tabs [data-tab]");
+  var panels = document.querySelectorAll("[data-tab-panel]");
+  tabs.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var target = btn.getAttribute("data-tab");
+      tabs.forEach(function (t) { t.classList.toggle("active", t === btn); });
+      panels.forEach(function (p) {
+        p.classList.toggle("hidden", p.getAttribute("data-tab-panel") !== target);
+      });
+    });
+  });
+})();
+</script>
 {% endblock %}
