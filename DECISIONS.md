@@ -562,6 +562,29 @@ server's MariaDB rejected. The runner now skips statements whose error is
 with portable SQL. Verified: a re-run skips the existing column and still
 applies the `MODIFY`, while a genuine syntax error still aborts the run.
 
+### D32: `tenant_id = NULL` matched nothing, so super-admin saves did nothing
+
+Reported repeatedly: the destination edit form accepted a `test_event_code`,
+said "Destination saved", and the list kept showing "live data (no test code)".
+
+Cause: a super admin acts with `tenant_id=None`, meaning "any tenant". The
+store built ``WHERE id = %s AND tenant_id = %s`` and bound `None`, so the
+statement was ``tenant_id = NULL``. **In SQL that is never true** - not even
+for NULL - so the UPDATE matched zero rows and changed nothing, while the route
+reported success.
+
+Nothing caught it because every fake until now returned a row regardless of the
+filter, so the tenant clause was never actually exercised. The real fix is to
+omit the clause when the tenant is `None`, via a single `_scope()` helper now
+used by every tenanted write: save, toggle, delete, key and origin operations.
+Creating a destination still requires a real tenant, since an INSERT with a
+NULL tenant would be nonsense.
+
+Regression tests assert the bound parameters, not just the result: a `None`
+tenant must produce no `tenant_id = %s` clause and no trailing NULL, while a
+real tenant must still be restricted. This matters - dropping the clause is
+correct for a super admin and would be a security hole for anyone else.
+
 ### D30: Per-request state lives on `flask.g`, and teardown is registered once
 
 Reported from the live host: every admin page 500'd after a restart with

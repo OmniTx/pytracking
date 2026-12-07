@@ -10,6 +10,27 @@ import json
 from . import crypto
 
 
+def _scope(tenant_id, column="tenant_id"):
+    """Return ``(clause, args)`` limiting a statement to *tenant_id*.
+
+    A super admin acts with ``tenant_id=None`` meaning "any tenant". Building
+    ``AND tenant_id = %s`` with ``None`` produced ``tenant_id = NULL``, which is
+    never true in SQL: every UPDATE matched zero rows, so saving a destination
+    silently did nothing while reporting success. Skipping the clause entirely
+    is what "any tenant" has to mean.
+    """
+    if tenant_id is None:
+        return "", ()
+    return " AND {0} = %s".format(column), (tenant_id,)
+
+
+def _scoped_where(tenant_id, column="tenant_id"):
+    """Same as :func:`_scope` but as a leading WHERE fragment."""
+    if tenant_id is None:
+        return "", ()
+    return " WHERE {0} = %s".format(column), (tenant_id,)
+
+
 class TenantStore:
     def __init__(self, connection):
         self.connection = connection
@@ -212,15 +233,19 @@ class TenantStore:
 
         with self.connection.cursor() as cursor:
             if destination_id:
+                clause, scope_args = _scope(tenant_id)
                 cursor.execute(
                     "UPDATE destinations SET type = %s, name = %s, "
                     "  config_json = %s, config_enc = %s "
-                    "WHERE id = %s AND tenant_id = %s",
+                    "WHERE id = %s" + clause,
                     (dest_type, name, config_json, config_enc,
-                     destination_id, tenant_id),
+                     destination_id) + scope_args,
                 )
                 affected = cursor.rowcount
             else:
+                if tenant_id is None:
+                    raise ValueError(
+                        "a tenant is required to create a destination")
                 cursor.execute(
                     "INSERT INTO destinations "
                     "(tenant_id, type, name, config_json, config_enc, active) "
@@ -233,21 +258,22 @@ class TenantStore:
         return destination_id if affected else None
 
     def set_destination_active(self, destination_id, tenant_id, active):
+        clause, scope_args = _scope(tenant_id)
         with self.connection.cursor() as cursor:
             cursor.execute(
-                "UPDATE destinations SET active = %s "
-                "WHERE id = %s AND tenant_id = %s",
-                (1 if active else 0, destination_id, tenant_id),
+                "UPDATE destinations SET active = %s WHERE id = %s" + clause,
+                (1 if active else 0, destination_id) + scope_args,
             )
             affected = cursor.rowcount
         self.connection.commit()
         return bool(affected)
 
     def delete_destination(self, destination_id, tenant_id):
+        clause, scope_args = _scope(tenant_id)
         with self.connection.cursor() as cursor:
             cursor.execute(
-                "DELETE FROM destinations WHERE id = %s AND tenant_id = %s",
-                (destination_id, tenant_id),
+                "DELETE FROM destinations WHERE id = %s" + clause,
+                (destination_id,) + scope_args,
             )
             affected = cursor.rowcount
         self.connection.commit()
@@ -280,11 +306,11 @@ class TenantStore:
         return key_id
 
     def set_key_active(self, key_id, tenant_id, active):
+        clause, scope_args = _scope(tenant_id)
         with self.connection.cursor() as cursor:
             cursor.execute(
-                "UPDATE tenant_keys SET active = %s "
-                "WHERE id = %s AND tenant_id = %s",
-                (1 if active else 0, key_id, tenant_id),
+                "UPDATE tenant_keys SET active = %s WHERE id = %s" + clause,
+                (1 if active else 0, key_id) + scope_args,
             )
             affected = cursor.rowcount
         self.connection.commit()
@@ -311,10 +337,11 @@ class TenantStore:
         return bool(added)
 
     def delete_origin(self, origin_id, tenant_id):
+        clause, scope_args = _scope(tenant_id)
         with self.connection.cursor() as cursor:
             cursor.execute(
-                "DELETE FROM tenant_origins WHERE id = %s AND tenant_id = %s",
-                (origin_id, tenant_id),
+                "DELETE FROM tenant_origins WHERE id = %s" + clause,
+                (origin_id,) + scope_args,
             )
             affected = cursor.rowcount
         self.connection.commit()
