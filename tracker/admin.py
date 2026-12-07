@@ -385,6 +385,49 @@ def _create_admin(stores, form, password, existing_tenant):
         "success")
 
 
+@bp.errorhandler(Exception)
+def _admin_error(error):
+    """Report an admin failure instead of an opaque 500.
+
+    A blank "Internal Server Error" is undebuggable from the outside, which is
+    what made the setup crash take several rounds to identify. The traceback is
+    always written to the app's debug log; with PYTRACKING_DEBUG=1 it is also
+    shown on the page, so the failure can be read without shell access.
+    """
+    import traceback
+
+    detail = traceback.format_exc()
+    try:
+        _log_admin_failure(detail)
+    except Exception:
+        pass
+
+    if os.environ.get("PYTRACKING_DEBUG") == "1":
+        return (
+            "<!doctype html><meta charset='utf-8'>"
+            "<h1>Admin error</h1><p><code>{0}</code></p>"
+            "<p>Set PYTRACKING_DEBUG=0 to hide this.</p>"
+            "<pre style='white-space:pre-wrap'>{1}</pre>".format(
+                type(error).__name__, _escape(detail)), 500)
+    return ("An internal error occurred. Set PYTRACKING_DEBUG=1 to see the "
+            "traceback here, or check pytracking-debug.log.", 500)
+
+
+def _escape(text):
+    return (str(text).replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;"))
+
+
+def _log_admin_failure(detail):
+    import time
+
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "pytracking-debug.log")
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write("--- {0} admin ---\n{1}\n".format(
+            time.strftime("%Y-%m-%d %H:%M:%S"), detail))
+
+
 @bp.app_context_processor
 def inject_globals():
     """Template helpers: the signed-in user and CSRF token."""

@@ -407,6 +407,8 @@ def landing():
         "DB_USER",
         "DB_PASSWORD",
         "PYTRACKING_IP_SALT",
+        "PYTRACKING_SESSION_SECRET",
+        "PYTRACKING_SECRET_KEY",
     ]
     env_rows = "".join(
         '<tr><td>{0}</td><td class="{1}">{2}</td></tr>'.format(
@@ -443,6 +445,10 @@ def landing():
     else:
         admin_status = '<span class="missing">not registered</span>'
 
+    # The process identity matters: an intermittent 500 usually means only some
+    # Passenger workers are misconfigured, and the pid proves which one answered.
+    worker = os.getpid()
+
     html = """<!doctype html>
 <html lang="en">
 <head>
@@ -469,6 +475,7 @@ def landing():
   <tr><td>Python</td><td>{py}</td></tr>
   <tr><td>Flask</td><td>{flask_version}</td></tr>
   <tr><td>Executing file</td><td><code>{file_info}</code></td></tr>
+  <tr><td>Worker pid</td><td><code>{worker}</code></td></tr>
   <tr><td>Admin</td><td>{admin_status}</td></tr>
 </table>
 <h2>Environment variables</h2>
@@ -488,6 +495,7 @@ def landing():
         py=platform.python_version(),
         flask_version=_flask_version(),
         file_info=file_info,
+        worker=worker,
         admin_status=admin_status,
         env_rows=env_rows,
     )
