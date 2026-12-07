@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Masking for the admin UI.
+
+Event payloads hold hashed email/phone plus ids and user agents; none of it is
+raw PII, but it is still identifying enough that the admin screens should not
+print it in full. Everything renders through here rather than being cut in a
+template, so the rules are reviewable in one place.
+
+Hashes are shown as a short prefix so two events can be compared (same buyer,
+same event) without exposing the full digest.
+"""
+
+HASH_PREFIX = 10
+
+#: Payload keys whose values are shortened to a prefix.
+HASH_KEYS = ("em", "ph", "external_id", "fbp", "fbc", "client_ip_hash")
+
+#: Payload keys that are dropped entirely rather than shown.
+SECRET_KEYS = ("access_token", "api_secret", "token", "secret", "wk", "password")
+
+#: Config keys whose values are never rendered, only reported as set.
+CREDENTIAL_KEYS = ("access_token", "api_secret", "token", "secret")
+
+
+def mask_hash(value):
+    """Return the first ``HASH_PREFIX`` characters, or a placeholder."""
+    if value is None or value == "":
+        return "—"
+    text = str(value)
+    if len(text) <= HASH_PREFIX:
+        return text + "…"
+    return text[:HASH_PREFIX] + "…"
+
+
+def mask_email_or_phone(value):
+    """Same as :func:`mask_hash`; hashed identifiers carry no readable parts."""
+    return mask_hash(value)
+
+
+def mask_config(config, credential_keys=CREDENTIAL_KEYS):
+    """Split a destination config into displayable and redacted parts.
+
+    Returns ``(shown, redacted)``: ``shown`` maps identifier keys to their
+    values, ``redacted`` lists credential keys that are present. No credential
+    value is ever returned.
+    """
+    shown, redacted = {}, []
+    if not isinstance(config, dict):
+        return shown, redacted
+    for key, value in config.items():
+        if key in credential_keys:
+            if value:
+                redacted.append(key)
+            continue
+        if isinstance(value, (str, int, float, bool)) or value is None:
+            shown[key] = value
+        else:
+            shown[key] = "…"
+    return shown, redacted
+
+
+def mask_payload(payload):
+    """Return a payload safe to render: hashes shortened, secrets removed."""
+    if not isinstance(payload, dict):
+        return {}
+    result = {}
+    user_data = payload.get("user_data")
+    for key, value in payload.items():
+        if key in SECRET_KEYS:
+            continue
+        if key == "user_data" and isinstance(user_data, dict):
+            result[key] = {
+                inner_key: (mask_hash(inner_value)
+                            if inner_key in HASH_KEYS else inner_value)
+                for inner_key, inner_value in user_data.items()
+                if inner_key not in SECRET_KEYS
+            }
+            continue
+        result[key] = value
+    return result
+
+
+def mask_user_agent(value, limit=60):
+    """Trim a user agent, which is only useful for coarse identification."""
+    if not value:
+        return "—"
+    text = str(value)
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
+def mask_key(write_key):
+    """Write keys are shown once on creation, then only as a short prefix."""
+    if not write_key:
+        return "—"
+    text = str(write_key)
+    if len(text) <= 8:
+        return text[:2] + "…"
+    return text[:6] + "…" + text[-2:]

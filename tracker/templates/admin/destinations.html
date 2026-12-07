@@ -1,0 +1,71 @@
+{% extends "admin/base.html" %}
+{# SPDX-License-Identifier: Apache-2.0 #}
+{% block title %}Destinations · pytracking{% endblock %}
+{% block body %}
+<h1>Destinations</h1>
+
+<table class="table">
+  <thead><tr><th>Type</th><th>Name</th><th>Identifiers</th><th>Credentials</th>
+             <th>Active</th><th></th></tr></thead>
+  <tbody>
+    {% for dest in destinations %}
+    <tr>
+      <td><span class="pill pill-{{ dest.type }}">{{ dest.type }}</span></td>
+      <td>{{ dest.name }}</td>
+      <td>
+        {% for key, value in dest.shown.items() %}
+          <code>{{ key }}={{ value }}</code>{% if not loop.last %}<br>{% endif %}
+        {% endfor %}
+      </td>
+      <td>
+        {% if dest.redacted %}
+          {% for key in dest.redacted %}<code>{{ key }}=set</code>{% if not loop.last %}<br>{% endif %}{% endfor %}
+        {% else %}
+          <span class="warn">none set</span>
+        {% endif %}
+      </td>
+      <td><span class="pill pill-{{ 'active' if dest.active else 'disabled' }}">{{ 'yes' if dest.active else 'no' }}</span></td>
+      <td class="actions">
+        <a class="btn btn-ghost" href="{{ url_for('admin.destination_form', destination_id=dest.id) }}">Edit</a>
+        <form method="post" action="{{ url_for('admin.destination_toggle', destination_id=dest.id) }}" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-ghost" type="submit">{{ 'Disable' if dest.active else 'Enable' }}</button>
+        </form>
+        <form method="post" action="{{ url_for('admin.destination_test', destination_id=dest.id) }}" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-ghost" type="submit">Send test event</button>
+        </form>
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6" class="empty">No destinations configured.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<div class="panel">
+  <h2>Add a destination</h2>
+  <form method="post" action="{{ url_for('admin.destination_new') }}" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="tenant" value="{{ tenant.id }}">
+    <label for="type">Type</label>
+    <select id="type" name="type">
+      {% for name in adapter_types %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
+    </select>
+    <label for="name">Name</label>
+    <input id="name" name="name" value="live" required>
+    <p class="hint">Leave the credential blank to keep an existing one.</p>
+    <label for="pixel_id">Pixel / dataset id <span class="muted">(meta)</span></label>
+    <input id="pixel_id" name="pixel_id">
+    <label for="measurement_id">Measurement id <span class="muted">(ga4)</span></label>
+    <input id="measurement_id" name="measurement_id">
+    <label for="pixel_code">Pixel code <span class="muted">(tiktok)</span></label>
+    <input id="pixel_code" name="pixel_code">
+    <label for="access_token">Access token</label>
+    <input id="access_token" name="access_token" type="password" autocomplete="off">
+    <label for="api_secret">API secret <span class="muted">(ga4)</span></label>
+    <input id="api_secret" name="api_secret" type="password" autocomplete="off">
+    <button class="btn" type="submit">Add destination</button>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,83 @@
+{% extends "admin/base.html" %}
+{# SPDX-License-Identifier: Apache-2.0 #}
+{% block title %}Settings · pytracking{% endblock %}
+{% block body %}
+<h1>Settings</h1>
+{% if tenant %}
+<p class="muted">{{ tenant.name }} · <code>{{ tenant.slug }}</code></p>
+{% endif %}
+
+{% if new_key %}
+<div class="notice notice-success">
+  New write key — copy it now, it is not shown again:
+  <br><code class="key-reveal">{{ new_key }}</code>
+</div>
+{% endif %}
+
+<div class="panel">
+  <h2>Write keys</h2>
+  <table class="table">
+    <thead><tr><th>Key</th><th>Active</th><th>Created</th><th></th></tr></thead>
+    <tbody>
+      {% for key in keys %}
+      <tr>
+        <td><code>{{ key.masked }}</code></td>
+        <td><span class="pill pill-{{ 'active' if key.active else 'disabled' }}">{{ 'yes' if key.active else 'no' }}</span></td>
+        <td class="muted">{{ key.created_at }}</td>
+        <td>
+          <form method="post" action="{{ url_for('admin.key_toggle', key_id=key.id) }}" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-ghost" type="submit">{{ 'Disable' if key.active else 'Enable' }}</button>
+          </form>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="4" class="empty">No keys.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <form method="post" action="{{ url_for('admin.key_new') }}" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="btn" type="submit">Generate a new key</button>
+  </form>
+</div>
+
+<div class="panel">
+  <h2>Allowed origins</h2>
+  <table class="table">
+    <thead><tr><th>Origin</th><th></th></tr></thead>
+    <tbody>
+      {% for origin in origins %}
+      <tr>
+        <td><code>{{ origin.origin }}</code></td>
+        <td>
+          <form method="post" action="{{ url_for('admin.origin_delete', origin_id=origin.id) }}" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-ghost" type="submit">Remove</button>
+          </form>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="2" class="empty">No origins — the receiver will reject everything.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <form method="post" action="{{ url_for('admin.origin_new') }}" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input name="origin" placeholder="https://shop.example.com" required>
+    <button class="btn" type="submit">Add origin</button>
+  </form>
+  <p class="hint">Exact scheme, host and port. No trailing slash.</p>
+</div>
+
+<div class="panel">
+  <h2>Snippet</h2>
+  <pre class="payload">&lt;script src="{{ request.url_root }}static/pytracking.js"&gt;&lt;/script&gt;
+&lt;script&gt;
+pytracking.init({
+  url: "{{ request.url_root }}api/v2/ev",
+  writeKey: "&lt;your write key&gt;"
+});
+&lt;/script&gt;</pre>
+</div>
+{% endblock %}

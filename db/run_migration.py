@@ -67,21 +67,45 @@ def connect():
         sys.exit(1)
 
 
+def _already_exists(exc):
+    """True when *exc* is "this object is already there", from a re-run."""
+    args = getattr(exc, "args", ())
+    code = args[0] if args and isinstance(args[0], int) else None
+    text = str(args[1] if len(args) > 1 else exc).lower()
+    if code in (1050, 1060, 1061, 1091):  # table/column/index/drop-missing
+        return True
+    return ("already exists" in text) or ("duplicate column" in text)
+
+
 def run_migration(sql_file, connection):
-    """Execute *sql_file* on *connection*, committing on success."""
+    """Execute *sql_file*, skipping statements whose object already exists.
+
+    Idempotency is handled here rather than with ``IF NOT EXISTS`` clauses,
+    because ``ADD COLUMN IF NOT EXISTS`` is not portable across the MySQL and
+    MariaDB versions this runs on.
+    """
     with open(sql_file, encoding="utf-8") as fh:
         sql = fh.read()
 
     statements = _split_statements(sql)
+    applied = 0
+    skipped = 0
+    name = os.path.basename(sql_file)
 
     try:
-        applied = 0
         with connection.cursor() as cursor:
             for statement in statements:
-                cursor.execute(statement)
-                applied += 1
+                try:
+                    cursor.execute(statement)
+                    applied += 1
+                except Exception as exc:
+                    if _already_exists(exc):
+                        skipped += 1
+                        continue
+                    raise
         connection.commit()
-        print(f"MIGRATION OK: applied {applied} statement(s) from {sql_file}")
+        print("MIGRATION OK: {0} applied {1}, skipped {2} already present".format(
+            name, applied, skipped))
         return applied
     except Exception as exc:
         connection.rollback()

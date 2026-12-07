@@ -45,6 +45,8 @@ and fill in real values. `.env` is git-ignored and must never be committed.
 | `DB_USER`           | Database user                                    |
 | `DB_PASSWORD`       | Database password                                |
 | `PYTRACKING_IP_SALT`| HMAC salt for client-IP hashing (keep secret)    |
+| `PYTRACKING_SESSION_SECRET` | Signs the admin session cookie; 32+ chars |
+| `PYTRACKING_SECRET_KEY` | Fernet key encrypting destination credentials |
 
 Generate a salt with:
 
@@ -136,6 +138,23 @@ because they exposed database and egress status; see `DECISIONS.md` D23.
 Email and phone are SHA-256 hashed in the browser, so raw values are never
 transmitted. The receiver only accepts origins listed in `tenant_origins` for
 that tenant; see `DECISIONS.md` D24 for the CORS policy and payload shape.
+
+## Admin
+
+Served at `/admin` on the same app. On a fresh install it redirects to a
+setup wizard that creates the first tenant, its write key and origin, and a
+super-admin account.
+
+- Users are scoped to a tenant; `super_admin` accounts span tenants.
+- Passwords are argon2id. Every state-changing form carries a CSRF token.
+- Sign-in is throttled per email and per hashed client IP.
+- Event hashes are shown truncated, credentials only as `set`.
+- Destinations can be tested with one synthetic event from the UI.
+
+`PYTRACKING_SESSION_SECRET` and `PYTRACKING_SECRET_KEY` are required; without
+them `/admin` returns 503 explaining which is missing. Losing
+`PYTRACKING_SECRET_KEY` makes stored provider credentials unreadable — the
+forwarder dead-letters rather than crashing, but the tokens must be re-entered.
 
 ## Forwarder
 

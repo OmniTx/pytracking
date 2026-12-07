@@ -1,0 +1,46 @@
+{% extends "admin/base.html" %}
+{# SPDX-License-Identifier: Apache-2.0 #}
+{% block title %}Deliveries · pytracking{% endblock %}
+{% block body %}
+<h1>Deliveries</h1>
+
+<div class="tabs">
+  {% for option in ['all', 'pending', 'delivered', 'dead'] %}
+  <a class="tab {% if option == selected %}active{% endif %}"
+     href="{{ url_for('admin.deliveries', tenant=tenant.id if tenant else None, status=None if option == 'all' else option) }}">
+    {{ option|capitalize }}
+  </a>
+  {% endfor %}
+</div>
+
+<table class="table" id="delivery-table">
+  <thead><tr><th>Id</th><th>Destination</th><th>Status</th><th>Attempts</th>
+             <th>Next attempt</th><th>Code</th><th>Error</th><th></th></tr></thead>
+  <tbody>
+    {% for d in deliveries %}
+    <tr>
+      <td>{{ d.id }}</td>
+      <td>{{ d.destination_type or d.destination_id }}</td>
+      <td><span class="pill pill-{{ d.status }}">{{ d.status }}</span></td>
+      <td>{{ d.attempts }}</td>
+      <td class="muted">{{ d.next_attempt_at }}</td>
+      <td>{{ d.last_status_code or '—' }}</td>
+      <td class="muted">{{ (d.last_error or '—')[:120] }}</td>
+      <td>
+        {% if d.status == 'dead' %}
+        <form method="post" action="{{ url_for('admin.delivery_requeue', delivery_id=d.id) }}" class="inline"
+              hx-post="{{ url_for('admin.delivery_requeue', delivery_id=d.id) }}"
+              hx-target="closest tr" hx-swap="outerHTML">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-ghost" type="submit">Requeue</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="8" class="empty">Nothing here.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+<p class="hint">The forwarder is started by cron every minute.</p>
+{% endblock %}

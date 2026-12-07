@@ -1,0 +1,46 @@
+<!doctype html>
+{# SPDX-License-Identifier: Apache-2.0 #}
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}pytracking admin{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='admin.css') }}">
+<script src="{{ url_for('static', filename='htmx.min.js') }}" defer></script>
+</head>
+<body>
+<header class="shell-header">
+  <a class="brand" href="{{ url_for('admin.overview') }}">pytracking</a>
+  {% if user %}
+  <nav class="shell-nav">
+    <a href="{{ url_for('admin.overview') }}">Overview</a>
+    <a href="{{ url_for('admin.events') }}">Events</a>
+    <a href="{{ url_for('admin.destinations') }}">Destinations</a>
+    <a href="{{ url_for('admin.deliveries') }}">Deliveries</a>
+    <a href="{{ url_for('admin.settings') }}">Settings</a>
+    {% if super_admin %}<a href="{{ url_for('admin.opinions') }}">Audit log</a>{% endif %}
+  </nav>
+  <form method="post" action="{{ url_for('admin.logout') }}" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <span class="who">{{ user.email }}</span>
+    <button class="btn btn-ghost" type="submit">Sign out</button>
+  </form>
+  {% endif %}
+</header>
+
+<main class="shell-main">
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+      {% for category, message in messages %}
+        <div class="notice notice-{{ category or 'info' }}">{{ message }}</div>
+      {% endfor %}
+    {% endif %}
+  {% endwith %}
+  {% block body %}{% endblock %}
+</main>
+
+<footer class="shell-footer">
+  Phase 4 admin · <a href="https://github.com/OmniTx/pytracking">source</a>
+</footer>
+</body>
+</html>

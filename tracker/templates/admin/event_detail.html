@@ -1,0 +1,45 @@
+{% extends "admin/base.html" %}
+{# SPDX-License-Identifier: Apache-2.0 #}
+{% block title %}Event · pytracking{% endblock %}
+{% block body %}
+<p><a href="{{ url_for('admin.events', tenant=tenant.id if tenant else None) }}">← Events</a></p>
+<h1>{{ event.name }}</h1>
+<p class="muted">{{ event.received_at }} · event id <code>{{ event.event_id }}</code></p>
+
+<div class="panel">
+  <h2>Request</h2>
+  <dl class="kv">
+    <dt>Origin</dt><dd>{{ event.source_origin or '—' }}</dd>
+    <dt>User agent</dt><dd>{{ user_agent }}</dd>
+    <dt>Client IP</dt><dd><code>{{ ip_hash }}</code> <span class="hint">HMAC, never the raw address</span></dd>
+    <dt>Consent</dt><dd>{{ event.consent_state if event.consent_state is not none else '—' }}</dd>
+  </dl>
+</div>
+
+<div class="panel">
+  <h2>Payload</h2>
+  <p class="hint">Hashes are truncated for comparison only; tokens are removed.</p>
+  <pre class="payload">{{ payload }}</pre>
+</div>
+
+<div class="panel">
+  <h2>Deliveries</h2>
+  <table class="table">
+    <thead><tr><th>Destination</th><th>Status</th><th>Attempts</th>
+               <th>Code</th><th>Error</th></tr></thead>
+    <tbody>
+      {% for d in deliveries %}
+      <tr>
+        <td>{{ d.destination_type or d.destination_id }}</td>
+        <td><span class="pill pill-{{ d.status }}">{{ d.status }}</span></td>
+        <td>{{ d.attempts }}</td>
+        <td>{{ d.last_status_code or '—' }}</td>
+        <td class="muted">{{ d.last_error or '—' }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="empty">No deliveries yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

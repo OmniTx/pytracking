@@ -18,6 +18,28 @@ from flask import Flask, Response, jsonify, request
 
 application = Flask(__name__)
 
+# Session signing and the admin UI. Imported here rather than at module scope
+# so the receiver's routes are registered before the blueprint's, and a failure
+# in the admin import cannot take the public receiver down.
+def _register_admin(app):
+    from tracker.admin import bp as admin_bp
+
+    app.config.setdefault(
+        "SESSION_COOKIE_NAME", "pytracking_admin")
+    app.config.setdefault("SESSION_COOKIE_HTTPONLY", True)
+    app.config.setdefault("SESSION_COOKIE_SAMESITE", "Lax")
+    app.config.setdefault("SESSION_COOKIE_SECURE", True)
+    app.secret_key = os.environ.get("PYTRACKING_SESSION_SECRET") or "unset-" + (
+        "0" * 32)
+    app.register_blueprint(admin_bp)
+
+
+try:
+    _register_admin(application)
+except Exception as _admin_error:  # pragma: no cover - guarded at startup
+    # Leave a marker the landing page can surface instead of crashing.
+    application.config["ADMIN_IMPORT_ERROR"] = repr(_admin_error)
+
 BUILD_MARKER = "pytracking-phase3"
 
 # Validation limits

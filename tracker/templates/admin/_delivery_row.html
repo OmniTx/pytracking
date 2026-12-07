@@ -1,0 +1,15 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+{% if d %}
+<tr>
+  <td>{{ d.id }}</td>
+  <td>{{ d.destination_type or d.destination_id }}</td>
+  <td><span class="pill pill-{{ d.status }}">{{ d.status }}</span></td>
+  <td>{{ d.attempts }}</td>
+  <td class="muted">{{ d.next_attempt_at }}</td>
+  <td>{{ d.last_status_code or '—' }}</td>
+  <td class="muted">{{ (d.last_error or '—')[:120] }}</td>
+  <td></td>
+</tr>
+{% else %}
+<tr><td colspan="8" class="empty">That delivery is no longer available.</td></tr>
+{% endif %}

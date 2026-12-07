@@ -498,8 +498,69 @@ real, not only in tests.
 
 ## Open questions
 
-None. Phase 3's one open item (credential encryption) is recorded in D25 as
-Phase 5 work. Phase 4 (admin UI) opens its own.
+None. Phase 3's one open item (credential encryption) is closed by D26.
+Phase 5 (security review, retention, packaging) opens its own.
+
+### D26: Phase 4 - argon2, /admin, per-tenant users, encrypted credentials
+
+Settled 2026-11-23. Owner decisions: argon2-cffi, `/admin` on the existing
+domain, users scoped to a tenant with a super-admin role.
+
+**Dependencies now include argon2-cffi and cryptography.** The two-dependency
+rule held through Phase 3 and ends here because Phase 4 cannot do password
+hashing without one, and folding in the overdue D25 encryption avoided a
+second dependency later. Both are pinned in `requirements.txt`.
+
+**Destination credentials are encrypted at rest** (closes D25). Migration 004
+adds `destinations.config_enc`; the admin writes the Fernet-encrypted JSON
+there and leaves `config_json` NULL. The forwarder prefers `config_enc` and
+falls back to `config_json`, so rows written before this still work.
+Decryption failure is not fatal: a missing key, a rotated key, or a tampered
+value yields an empty config, the adapter reports the credential as missing,
+and the delivery dead-letters with a clear error instead of crashing the run.
+Losing `PYTRACKING_SECRET_KEY` therefore costs the stored tokens, not the app.
+
+**Sessions are cookie-only.** The session holds the user id and a CSRF token,
+signed with `PYTRACKING_SESSION_SECRET`. The user row is re-read on every
+request, so deactivating an account or changing a password takes effect
+immediately rather than at cookie expiry. If the secret is missing, `/admin`
+returns 503 with an explanation rather than silently signing with a default.
+
+**CSRF is checked on every state-changing POST** through a session token and
+compared with `hmac.compare_digest`. The login form also carries one, so a
+cross-site login CSRF is not possible. Missing-token POSTs change nothing and
+are audited.
+
+**Login throttling counts both email and hashed client IP** over a 15-minute
+rolling window (5 per email, 20 per IP). Email-only lets one attacker spray
+many accounts; IP-only lets a botnet behind one NAT hammer a single account.
+Failures are recorded in `login_attempts`, and a successful sign-in clears the
+email's failures. Both an unknown account and a wrong password produce the
+same message, so the form does not disclose which emails exist.
+
+**Tenant scoping is enforced in `scoped_tenant`, not in templates.** A tenant
+user is pinned to their own tenant; a `?tenant=` parameter naming another
+tenant is ignored. A super admin (`role='super_admin'`, `tenant_id` NULL) may
+pass any tenant id or none for all. Every mutating store call takes the tenant
+id from that function, so a screen cannot cross tenants even if its URL is
+edited. Tests assert the filter reaches the SQL, not merely the result set.
+
+**PII in the admin is masked centrally** (`tracker/masking.py`): hashes render
+as a comparable 10-character prefix, credentials appear only as `set`, write
+keys as a short prefix, and any `wk`/token key is dropped from payloads. The
+masking happens in Python before the template sees it, so a template edit
+cannot accidentally print a full digest.
+
+**`/admin` shares the receiver's domain.** Accepted trade-off: no second
+Passenger app to keep in sync, at the cost of the admin surface living beside
+public traffic. Isolate it later by moving the blueprint if that becomes
+undesirable.
+
+**Migration 004 originally used `ADD COLUMN IF NOT EXISTS`,** which this
+server's MariaDB rejected. The runner now skips statements whose error is
+"already exists" (codes 1050/1060/1061/1091), so migrations stay idempotent
+with portable SQL. Verified: a re-run skips the existing column and still
+applies the `MODIFY`, while a genuine syntax error still aborts the run.
 
 
 

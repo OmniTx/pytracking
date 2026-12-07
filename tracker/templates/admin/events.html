@@ -1,0 +1,55 @@
+{% extends "admin/base.html" %}
+{# SPDX-License-Identifier: Apache-2.0 #}
+{% block title %}Events · pytracking{% endblock %}
+{% block body %}
+<h1>Events</h1>
+
+<form class="filters" method="get">
+  {% if super_admin and tenant %}
+  <input type="hidden" name="tenant" value="{{ tenant.id }}">
+  {% endif %}
+  <label for="name">Name</label>
+  <select id="name" name="name" onchange="this.form.submit()">
+    <option value="">All</option>
+    {% for item in names %}
+    <option value="{{ item.name }}" {% if item.name == selected_name %}selected{% endif %}>
+      {{ item.name }} ({{ item.count }})
+    </option>
+    {% endfor %}
+  </select>
+  <span class="muted">{{ total }} event{{ '' if total == 1 else 's' }}</span>
+</form>
+
+<table class="table">
+  <thead>
+    <tr><th>When</th><th>Name</th><th>Event id</th><th>Origin</th>
+        <th>Email hash</th><th>Consent</th></tr>
+  </thead>
+  <tbody>
+    {% for event in events %}
+    <tr>
+      <td class="muted">{{ event.received_at }}</td>
+      <td>{{ event.name }}</td>
+      <td><a href="{{ url_for('admin.event_detail', event_id=event.id) }}"><code>{{ event.event_id }}</code></a></td>
+      <td class="muted">{{ event.source_origin or '—' }}</td>
+      <td><code>{{ event.email_hash }}</code></td>
+      <td>{{ event.consent or '—' }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6" class="empty">No events match.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+{% if pages > 1 %}
+<div class="pager">
+  {% if page > 1 %}
+  <a class="btn btn-ghost" href="{{ url_for('admin.events', tenant=tenant.id if tenant else None, name=selected_name, page=page-1) }}">← Newer</a>
+  {% endif %}
+  <span class="muted">Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}
+  <a class="btn btn-ghost" href="{{ url_for('admin.events', tenant=tenant.id if tenant else None, name=selected_name, page=page+1) }}">Older →</a>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

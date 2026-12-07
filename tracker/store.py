@@ -11,6 +11,27 @@ import json
 import secrets
 
 
+def _destination_config(config_json, config_enc):
+    """Return the destination config, preferring the encrypted column.
+
+    Falls back to plaintext ``config_json`` for rows written before decision
+    D26. An encrypted value that cannot be decrypted (key rotated, key
+    missing) yields an empty config, so the adapter reports a missing
+    credential and dead-letters instead of the run crashing.
+    """
+    if config_enc:
+        from . import crypto
+
+        return crypto.decrypt_json(config_enc)
+    if not config_json:
+        return {}
+    try:
+        parsed = json.loads(config_json)
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
 class MySQLStore:
     def __init__(self, connection):
         self.connection = connection
@@ -107,22 +128,19 @@ class MySQLStore:
     def load_destination(self, destination_id):
         with self.connection.cursor() as cursor:
             cursor.execute(
-                "SELECT id, tenant_id, type, config_json FROM destinations "
-                "WHERE id = %s AND active = 1",
+                "SELECT id, tenant_id, type, config_json, config_enc "
+                "FROM destinations WHERE id = %s AND active = 1",
                 (destination_id,),
             )
             row = cursor.fetchone()
         if row is None:
             return None
-        try:
-            config = json.loads(row[3]) if row[3] else {}
-        except (TypeError, ValueError):
-            config = {}
+        config = _destination_config(row[3], row[4])
         return {
             "id": row[0],
             "tenant_id": row[1],
             "type": row[2],
-            "config": config if isinstance(config, dict) else {},
+            "config": config,
         }
 
     # -- outcomes ---------------------------------------------------------

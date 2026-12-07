@@ -300,6 +300,73 @@ delivery   id=4 dest=1(meta) delivered attempts=1 code=200
 ```
 
 
+## Admin UI (Phase 4)
+
+### Before first use
+
+Apply the migrations and set the two new variables:
+
+```sh
+python db/run_migration.py      # applies 001-004
+```
+
+| Variable | Generate with |
+| --- | --- |
+| `PYTRACKING_SESSION_SECRET` | `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
+| `PYTRACKING_SECRET_KEY` | `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
+
+Add both in the Python panel and **Update**, then restart. With either
+missing, `/admin` returns 503 naming the one it needs.
+
+**Re-run Pip Install** first — `argon2-cffi` and `cryptography` are new.
+
+### First run
+
+Open `https://my.herbsworld.net/admin`. With no accounts it redirects to the
+setup wizard, which creates the tenant, a write key, an origin and a
+super-admin account. The write key is shown once.
+
+### Encrypting an existing destination
+
+Migration 004 adds `config_enc` but leaves `config_json` alone, so existing
+rows keep working. To move them across, open each destination in the admin and
+save it — the config is re-written encrypted. Find any that are still plain:
+
+```sql
+SELECT id, type, name FROM destinations WHERE config_enc IS NULL;
+```
+
+Saves require the credential fields to be re-entered (they are shown only as
+`set`). Keep `PYTRACKING_SECRET_KEY` backed up: without it, `config_enc` cannot
+be decrypted and the tokens must be regenerated with each provider. The
+forwarder dead-letters rather than crashing, so nothing is lost silently.
+
+### What the screens do
+
+| Path | Purpose |
+| --- | --- |
+| `/admin/` | per-tenant metrics and recent events |
+| `/admin/events` | filterable list, hashes truncated |
+| `/admin/events/<id>` | full payload with PII masked, plus its deliveries |
+| `/admin/destinations` | CRUD, enable/disable, send a test event |
+| `/admin/deliveries` | queue by status, requeue dead letters |
+| `/admin/settings` | write keys, allowed origins, snippet |
+| `/admin/audit` | super admin only |
+
+### Operational notes
+
+- **Sign-in throttling:** 5 failures per email, 20 per client IP, in 15
+  minutes. Counters live in `login_attempts`; clear an email's with
+  `DELETE FROM login_attempts WHERE email = '...' AND succeeded = 0;`.
+- **Sessions are cookie-only** and re-read the user each request, so
+  deactivating an account takes effect immediately. There is no session table
+  to purge.
+- **The admin shares the receiver's domain.** Accepted for now (D26); moving
+  the blueprint to its own vhost is the isolation step if needed.
+- **HTMX is a placeholder.** `static/htmx.min.js` is a no-op, so every form
+  works as an ordinary POST. Requeueing reloads the page. Drop the real htmx
+  bundle in that path to get the partial update.
+
 ## Public routes
 
 | Route | Purpose |

@@ -164,6 +164,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dead-letter, transport failure, unknown adapter, missing rows, and two runs
   never claiming the same delivery). 67 tests total.
 
+### Added - Phase 4
+
+- **Admin UI at `/admin`** on the existing app: setup wizard, overview with
+  per-tenant metrics, events list and detail with PII masked, destinations
+  CRUD with a send-test-event button, delivery queue with requeue, tenant
+  settings for write keys and origins, and an audit log (super admin only).
+- `db/migrations/003_admin.sql`: `users` (tenant-scoped, argon2 hashes,
+  `super_admin`/`tenant_admin`/`viewer`), `audit_log`, `login_attempts`.
+- `db/migrations/004_destination_encryption.sql`: `config_enc` beside
+  `config_json`, closing the deferred D25 work.
+- `tracker/auth.py`: argon2id hashing, password policy, constant-time CSRF,
+  and a throttle counting failures per email and per hashed IP.
+- `tracker/crypto.py`: Fernet wrappers with graceful degradation - a missing,
+  rotated, or tampered key yields an empty config so the forwarder
+  dead-letters instead of crashing.
+- `tracker/admin_store.py`, `tracker/admin_tenants.py`: tenant-scoped data
+  access; every mutating call takes the tenant id from `scoped_tenant`.
+- `tracker/masking.py`: hashes shown as a comparable prefix, credentials only
+  as `set`, write keys as a short prefix, `wk`/token keys dropped from
+  payloads. Applied in Python before rendering.
+- `tracker/admin.py` + `tracker/templates/admin/`: the blueprint and screens,
+  with `static/admin.css` and a no-op `htmx.min.js` placeholder so forms work
+  without it (progressive enhancement only).
+- `db/run_migration.py`: skips statements that fail because the object already
+  exists, so migrations stay idempotent without `IF NOT EXISTS` (which this
+  server's MariaDB rejected for `ADD COLUMN`).
+- Dependencies now include `argon2-cffi` and `cryptography` (decision D26).
+- Tests: 132 total. New suites cover masking, password hashing and policy,
+  CSRF, throttling windows, encryption round-trip and every failure mode,
+  tenant scoping reaching the SQL, and the screens through Flask's client
+  (signed-out guards, bad password, CSRF-less POSTs, cross-tenant access,
+  credential and hash masking, requeue auditing). Mutation-checked: breaking
+  tenant scoping fails 6 tests, unmasking hashes fails 4, leaking a credential
+  fails 2, disabling CSRF fails 1.
+
 ### Verified
 
 - **Phase 3 accepted against real providers (2026-11-23).** A live `page_view`

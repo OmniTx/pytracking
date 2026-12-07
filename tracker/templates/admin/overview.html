@@ -1,0 +1,73 @@
+{% extends "admin/base.html" %}
+{# SPDX-License-Identifier: Apache-2.0 #}
+{% block title %}Overview · pytracking{% endblock %}
+{% block body %}
+<h1>Overview</h1>
+
+{% if super_admin %}
+<div class="tabs">
+  <a class="tab {% if not tenant %}active{% endif %}"
+     href="{{ url_for('admin.overview') }}">All tenants</a>
+  {% for t in tenants %}
+  <a class="tab {% if tenant and tenant.id == t.id %}active{% endif %}"
+     href="{{ url_for('admin.overview', tenant=t.id) }}">{{ t.name }}</a>
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="metrics">
+  <div class="metric">
+    <div class="metric-value">{{ stats.events }}</div>
+    <div class="metric-label">Events stored</div>
+  </div>
+  {% for status in ['pending', 'delivered', 'dead'] %}
+  <div class="metric {% if status == 'dead' and stats.deliveries.get(status) %}metric-bad{% endif %}">
+    <div class="metric-value">{{ stats.deliveries.get(status, 0) }}</div>
+    <div class="metric-label">{{ status|capitalize }} deliveries</div>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="panel">
+  <h2>Tenants</h2>
+  <table class="table">
+    <thead>
+      <tr><th>Tenant</th><th>Slug</th><th>Status</th><th>Events</th>
+          <th>Destinations</th></tr>
+    </thead>
+    <tbody>
+      {% for t in tenants %}
+      <tr>
+        <td><a href="{{ url_for('admin.overview', tenant=t.id) }}">{{ t.name }}</a></td>
+        <td><code>{{ t.slug }}</code></td>
+        <td><span class="pill pill-{{ t.status }}">{{ t.status }}</span></td>
+        <td>{{ t.event_count }}</td>
+        <td>{{ t.destination_count }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="empty">No tenants yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% if recent %}
+<div class="panel">
+  <h2>Recent events</h2>
+  <table class="table">
+    <thead><tr><th>When</th><th>Name</th><th>Event id</th><th>Origin</th></tr></thead>
+    <tbody>
+      {% for event in recent %}
+      <tr>
+        <td class="muted">{{ event.received_at }}</td>
+        <td>{{ event.name }}</td>
+        <td><a href="{{ url_for('admin.event_detail', event_id=event.id) }}"><code>{{ event.event_id }}</code></a></td>
+        <td class="muted">{{ event.source_origin }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p><a href="{{ url_for('admin.events', tenant=tenant.id if tenant else None) }}">All events →</a></p>
+</div>
+{% endif %}
+{% endblock %}
