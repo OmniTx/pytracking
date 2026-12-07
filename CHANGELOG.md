@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 
 ### Added
 
+- **Instant non-blocking forwarding & Deliveries flush (`tracker/forwarder.py`, `passenger_wsgi.py`, `tracker/admin.py`)**:
+  - Receiver endpoints (`/api/v2/ev`, `/c/ev`, `/api/v2/wh/<provider>`) now kick off a single-flight daemon worker (`trigger_instant_flush`) right after committing new events so Meta/GA4/TikTok receive server hits in under a second while HTTP `204` still returns immediately (`PYTRACKING_INSTANT_FORWARD=1`, set `0` to revert to cron-only). The 1-minute `forwarder.py` cron remains active for backoff retries and failover.
+  - Added a **Deliver pending now** button (`POST /admin/deliveries/flush`) on **Admin -> Deliveries** and an **Instant forwarding** status check on **Admin -> System**.
 - **WooCommerce built-in Meta Pixel loader (`integrations/woocommerce/pytracking-woocommerce.php`)**:
   added optional `Meta Pixel ID` setting (for sites replacing PixelYourSite
   directly), customer advanced-matching keys on `Purchase`, `order-received`

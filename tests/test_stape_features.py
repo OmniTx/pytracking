@@ -520,6 +520,53 @@ class StapeAdminScreensTests(unittest.TestCase):
             with client.session_transaction() as sess:
                 self.assertEqual(sess["uid"], 1)
 
+    def test_instant_flush_and_admin_deliveries_flush(self):
+        import threading
+        from tracker import forwarder as forwarder_mod
+
+        with patch.dict(os.environ, {"PYTRACKING_INSTANT_FORWARD": "0"}):
+            self.assertFalse(forwarder_mod.trigger_instant_flush(lambda: None))
+
+        ran = threading.Event()
+        closed = threading.Event()
+
+        class _Conn:
+            def close(self):
+                closed.set()
+
+        class _FakeFwd:
+            def __init__(self, store, batch=25):
+                self.store = store
+
+            def run_once(self):
+                ran.set()
+                return {"delivered": 1, "retried": 0, "dead": 0, "suppressed": 0}
+
+        with patch.dict(os.environ, {"PYTRACKING_INSTANT_FORWARD": "1"}), \
+             patch.object(forwarder_mod, "Forwarder", _FakeFwd):
+            self.assertTrue(forwarder_mod.trigger_instant_flush(lambda: _Conn()))
+            self.assertTrue(ran.wait(timeout=2.0))
+            self.assertTrue(closed.wait(timeout=2.0))
+
+        admin = FakeAdmin()
+        admin.users[1] = user(1, role="super_admin", tenant_id=None)
+        tenants = FakeTenants()
+        stores = type("S", (), {"admin": admin, "tenants": tenants, "connection": object()})()
+
+        with patch("tracker.admin.get_stores", return_value=stores), \
+             patch.object(forwarder_mod, "Forwarder", _FakeFwd), \
+             patch.dict(os.environ, {
+                 "PYTRACKING_SESSION_SECRET": "s" * 40,
+                 "PYTRACKING_IP_SALT": "salt",
+             }):
+            client = passenger_wsgi.application.test_client()
+            with client.session_transaction() as sess:
+                sess["uid"] = 1
+                sess["csrf"] = "c3"
+            resp = client.post("/admin/deliveries/flush", data={"csrf_token": "c3"})
+            self.assertEqual(resp.status_code, 302)
+            self.assertIn("delivery.flush", [a["action"] for a in admin.audit_rows])
+
 
 if __name__ == "__main__":
     unittest.main()

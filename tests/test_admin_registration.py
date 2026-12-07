@@ -64,7 +64,7 @@ class AdminVisibilityTests(unittest.TestCase):
     def test_landing_reports_admin_registered(self):
         report = probe()
         self.assertIsNone(report["error"])
-        self.assertEqual(report["admin_rules"], 27)
+        self.assertEqual(report["admin_rules"], 28)
         self.assertIn("registered", report["page"])
         self.assertNotIn("FAILED TO LOAD", report["page"])
 

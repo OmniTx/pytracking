@@ -1214,6 +1214,34 @@ def delivery_requeue_all():
     return redirect(url_for("admin.deliveries", tenant=tenant_id))
 
 
+@bp.route("/deliveries/flush", methods=["POST"])
+@login_required
+def delivery_flush():
+    """Run one synchronous forwarder pass over pending deliveries now."""
+    if not require_csrf():
+        flash("Your session expired. Try again.", "error")
+        return redirect(url_for("admin.deliveries"))
+    stores = get_stores()
+    tenant_id = scoped_tenant(current_user(),
+                              request.form.get("tenant", type=int))
+    from .forwarder import Forwarder
+    from .store import MySQLStore
+
+    summary = Forwarder(MySQLStore(stores.connection), batch=50).run_once()
+    audit("delivery.flush", "delivery", None,
+          "delivered={0} retried={1} dead={2}".format(
+              summary.get("delivered", 0),
+              summary.get("retried", 0),
+              summary.get("dead", 0)))
+    flash("Flush complete: {0} delivered, {1} retried, {2} dead, {3} suppressed.".format(
+        summary.get("delivered", 0),
+        summary.get("retried", 0),
+        summary.get("dead", 0),
+        summary.get("suppressed", 0),
+    ), "success" if summary.get("delivered", 0) or not summary.get("dead", 0) else "warning")
+    return redirect(url_for("admin.deliveries", tenant=tenant_id))
+
+
 @bp.route("/deliveries/<int:delivery_id>/requeue", methods=["POST"])
 @login_required
 def delivery_requeue(delivery_id):
@@ -1557,6 +1585,11 @@ def system_health():
          "Secure only" if os.environ.get("PYTRACKING_INSECURE_COOKIES") != "1" else "Insecure (dev HTTP mode)"),
         ("Timezone (PYTRACKING_TIMEZONE)", True,
          "{0} · {1}".format(tz.timezone_label(), tz.now_str())),
+        ("Instant forwarding (PYTRACKING_INSTANT_FORWARD)",
+         os.environ.get("PYTRACKING_INSTANT_FORWARD", "1") != "0",
+         "On (<1s background flush + cron backup)"
+         if os.environ.get("PYTRACKING_INSTANT_FORWARD", "1") != "0"
+         else "Off (cron-only mode)"),
     ]
     return render_template(
         "admin/system.html",

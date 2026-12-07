@@ -8,10 +8,13 @@ second run cannot pick up the same delivery.
 """
 
 import json
+import os
 import re
+import threading
 
 from .adapters import get_adapter
 from .adapters.base import RETRY, SUCCESS, SUPPRESSED
+from .store import MySQLStore
 
 
 def _event_allowed(event_name, rule):
@@ -211,3 +214,71 @@ class Forwarder:
 
     def _delay(self, attempts):
         return backoff_seconds(attempts, self.base_delay, self.max_delay)
+
+
+_FLUSH_LOCK = threading.Lock()
+_FLUSH_RUNNING = False
+_FLUSH_PENDING = False
+
+
+def instant_forwarding_enabled():
+    """True unless explicitly disabled via ``PYTRACKING_INSTANT_FORWARD=0``."""
+    return (os.environ.get("PYTRACKING_INSTANT_FORWARD") or "1").strip() != "0"
+
+
+def trigger_instant_flush(connect_fn, debug_logger=None, max_rounds=4):
+    """Schedule a non-blocking single-flight forwarder pass in the background.
+
+    At most one daemon thread runs per worker process at any moment. Concurrent
+    events set a dirty flag so the active worker drains them on its next pass
+    without spawning unbounded threads; the 1-minute cron remains the safety
+    net for retries and recycled workers.
+    """
+    global _FLUSH_RUNNING, _FLUSH_PENDING
+    if not instant_forwarding_enabled():
+        return False
+
+    with _FLUSH_LOCK:
+        _FLUSH_PENDING = True
+        if _FLUSH_RUNNING:
+            return False
+        _FLUSH_RUNNING = True
+
+    def _worker():
+        global _FLUSH_RUNNING, _FLUSH_PENDING
+        rounds = 0
+        try:
+            while rounds < max_rounds:
+                with _FLUSH_LOCK:
+                    if not _FLUSH_PENDING:
+                        _FLUSH_RUNNING = False
+                        return
+                    _FLUSH_PENDING = False
+                rounds += 1
+                conn = None
+                try:
+                    conn = connect_fn()
+                    Forwarder(MySQLStore(conn), batch=25).run_once()
+                except Exception as exc:
+                    if debug_logger is not None:
+                        try:
+                            debug_logger(exc)
+                        except Exception:
+                            pass
+                    break
+                finally:
+                    if conn is not None:
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+        finally:
+            with _FLUSH_LOCK:
+                _FLUSH_RUNNING = False
+                _FLUSH_PENDING = False
+
+    thread = threading.Thread(
+        target=_worker, name="pytracking-instant-forward", daemon=True
+    )
+    thread.start()
+    return True
