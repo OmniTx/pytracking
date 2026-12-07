@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 
 ### Added
 
+- **Write/Server key management (`tracker/admin.py`, `tracker/admin_tenants.py`, `settings.html`)**:
+  added **Delete** action (`POST /admin/settings/keys/<id>/delete`) with tenant
+  scoping and confirmation prompt, plus one-click **Copy** buttons on newly
+  generated keys and HMAC signing secrets.
 - **Customizable root landing page (`GET /`, `/admin/landing`, `db/migrations/008_landing_page.sql`)**:
   - Replaced the public server-diagnostics dump at `GET /` with a clean public
     landing page that exposes no file paths, worker PIDs, route inventories, or

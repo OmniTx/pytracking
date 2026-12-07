@@ -631,6 +631,69 @@ class StapeAdminScreensTests(unittest.TestCase):
                 self.assertEqual(redir.status_code, 302)
                 self.assertEqual(redir.headers["Location"], "https://shop.example.com")
 
+    def test_key_generation_copy_ui_and_delete(self):
+        deleted = []
+        admin = FakeAdmin()
+        admin.users[1] = user(1, role="super_admin", tenant_id=None)
+        tenants = FakeTenants()
+        tenants.keys = {
+            TENANT_A: [
+                {"id": 7, "write_key": "wk_old_key_1234", "active": False,
+                 "created_at": "2026-01-01", "kind": "browser"}
+            ]
+        }
+        tenants.list_keys = lambda tid: list(tenants.keys.get(tid, []))
+        tenants.add_key = lambda tid, wk, kind="browser", server_secret=None: (
+            tenants.keys[tid].append({
+                "id": 8, "write_key": wk, "active": True,
+                "created_at": "2026-12-07", "kind": kind,
+                "server_secret": server_secret,
+            }) or 8
+        )
+
+        def delete_key(key_id, tenant_id):
+            before = len(tenants.keys[tenant_id])
+            tenants.keys[tenant_id] = [k for k in tenants.keys[tenant_id] if k["id"] != key_id]
+            deleted.append((key_id, tenant_id))
+            return len(tenants.keys[tenant_id]) < before
+
+        tenants.delete_key = delete_key
+        stores = type("S", (), {"admin": admin, "tenants": tenants})()
+
+        with patch("tracker.admin.get_stores", return_value=stores), \
+             patch.dict(os.environ, {
+                 "PYTRACKING_SESSION_SECRET": "s" * 40,
+                 "PYTRACKING_IP_SALT": "salt",
+             }):
+            client = passenger_wsgi.application.test_client()
+            with client.session_transaction() as sess:
+                sess["uid"] = 1
+                sess["csrf"] = "c5"
+
+            # Generate a server key & secret and check Copy buttons on redirect target
+            resp = client.post(
+                "/admin/settings/keys",
+                data={"csrf_token": "c5", "tenant": str(TENANT_A), "kind": "server"},
+                follow_redirects=True,
+            )
+            self.assertEqual(resp.status_code, 200)
+            html = resp.get_data(as_text=True)
+            self.assertIn('data-copy-target="new-key-value"', html)
+            self.assertIn('data-copy-target="new-key-secret"', html)
+            created = tenants.keys[TENANT_A][-1]
+            self.assertTrue(created["write_key"].startswith("sk_"))
+            self.assertEqual(len(created["write_key"]), 35)
+            self.assertEqual(len(created["server_secret"]), 64)
+
+            # Delete the old disabled key
+            del_resp = client.post(
+                "/admin/settings/keys/7/delete",
+                data={"csrf_token": "c5", "tenant": str(TENANT_A)},
+            )
+            self.assertEqual(del_resp.status_code, 302)
+            self.assertEqual(deleted, [(7, TENANT_A)])
+            self.assertNotIn(7, [k["id"] for k in tenants.keys[TENANT_A]])
+
 
 if __name__ == "__main__":
     unittest.main()

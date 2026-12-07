@@ -1341,6 +1341,25 @@ def key_toggle(key_id):
     return redirect(url_for("admin.settings", tenant=tenant_id))
 
 
+@bp.route("/settings/keys/<int:key_id>/delete", methods=["POST"])
+@login_required
+def key_delete(key_id):
+    if not require_csrf():
+        flash("Your session expired. Try again.", "error")
+        return redirect(url_for("admin.settings"))
+    stores = get_stores()
+    tenant_id = scoped_tenant(current_user(),
+                              request.form.get("tenant", type=int))
+    if tenant_id is None:
+        flash("Pick a tenant first.", "warning")
+        return redirect(url_for("admin.overview"))
+    deleted = stores.tenants.delete_key(key_id, tenant_id)
+    audit("key.delete" if deleted else "key.delete_denied", "tenant_key", key_id)
+    flash("Key deleted." if deleted else "Key not found.",
+          "success" if deleted else "warning")
+    return redirect(url_for("admin.settings", tenant=tenant_id))
+
+
 @bp.route("/settings/woocommerce-plugin.php")
 @login_required
 def download_woocommerce_plugin():

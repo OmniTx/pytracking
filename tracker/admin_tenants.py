@@ -317,6 +317,17 @@ class TenantStore:
         self.connection.commit()
         return bool(affected)
 
+    def delete_key(self, key_id, tenant_id):
+        clause, scope_args = _scope(tenant_id)
+        with self.connection.cursor() as cursor:
+            cursor.execute(
+                "DELETE FROM tenant_keys WHERE id = %s" + clause,
+                (key_id,) + scope_args,
+            )
+            affected = cursor.rowcount
+        self.connection.commit()
+        return bool(affected)
+
     def list_origins(self, tenant_id):
         with self.connection.cursor() as cursor:
             cursor.execute(

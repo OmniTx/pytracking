@@ -9,10 +9,16 @@
 {% if new_key %}
 <div class="notice notice-success">
   <strong>New {{ new_key_kind }} key generated</strong> — copy it now, it is not shown again:
-  <code class="key-reveal">{{ new_key }}</code>
+  <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin-top:.35rem">
+    <code class="key-reveal" id="new-key-value">{{ new_key }}</code>
+    <button type="button" class="btn btn-ghost btn-sm" data-copy-target="new-key-value">Copy</button>
+  </div>
   {% if new_key_secret %}
   <div style="margin-top:.65rem">Signing secret (used for server-to-server &amp; webhook HMAC verification):</div>
-  <code class="key-reveal">{{ new_key_secret }}</code>
+  <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin-top:.35rem">
+    <code class="key-reveal" id="new-key-secret">{{ new_key_secret }}</code>
+    <button type="button" class="btn btn-ghost btn-sm" data-copy-target="new-key-secret">Copy</button>
+  </div>
   <p class="hint">For server-to-server calls, sign <code>timestamp + "." + raw_body</code> with HMAC-SHA256 and pass <code>X-PT-Timestamp</code> and <code>X-PT-Signature</code>. For WooCommerce/Shopify/Stripe webhooks, paste this secret as the webhook signing secret.</p>
   {% endif %}
 </div>
@@ -55,11 +61,19 @@
             <td data-label="Active"><span class="pill pill-{{ 'active' if key.active else 'disabled' }}">{{ 'yes' if key.active else 'no' }}</span></td>
             <td data-label="Created" class="muted">{{ key.created_at | localtime }}</td>
             <td class="actions">
-              <form method="post" action="{{ url_for('admin.key_toggle', key_id=key.id) }}" class="inline">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="hidden" name="tenant" value="{{ tenant.id }}">
-                <button class="btn btn-ghost btn-sm" type="submit">{{ 'Disable' if key.active else 'Enable' }}</button>
-              </form>
+              <div style="display:inline-flex;gap:.35rem;flex-wrap:wrap">
+                <form method="post" action="{{ url_for('admin.key_toggle', key_id=key.id) }}" class="inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="tenant" value="{{ tenant.id }}">
+                  <button class="btn btn-ghost btn-sm" type="submit">{{ 'Disable' if key.active else 'Enable' }}</button>
+                </form>
+                <form method="post" action="{{ url_for('admin.key_delete', key_id=key.id) }}" class="inline"
+                      onsubmit="return confirm('Delete this key permanently? Any site or webhook using it will stop working.');">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="tenant" value="{{ tenant.id }}">
+                  <button class="btn btn-danger btn-sm" type="submit">Delete</button>
+                </form>
+              </div>
             </td>
           </tr>
           {% else %}
