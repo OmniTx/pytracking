@@ -10,6 +10,8 @@ dies leaves ``locked_until`` in the past so the rows come back.
 import json
 import secrets
 
+from . import tz
+
 
 def _destination_config(config_json, config_enc):
     """Return the destination config, preferring the encrypted column.
@@ -125,7 +127,7 @@ class MySQLStore:
             "event_id": row[2],
             "name": row[3],
             "received_at": received_at,
-            "received_at_unix": int(received_at.timestamp()) if received_at else 0,
+            "received_at_unix": tz.to_unix(received_at),
             "payload": payload if isinstance(payload, dict) else {},
             "user_agent": row[6],
             "source_origin": row[7],

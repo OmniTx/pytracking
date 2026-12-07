@@ -102,6 +102,7 @@ def main():
     print("\n--- database ---")
     try:
         import pymysql
+        from tracker import tz
 
         connection = pymysql.connect(
             host=os.environ["DB_HOST"],
@@ -110,6 +111,7 @@ def main():
             password=password,
             connect_timeout=5,
             charset="utf8mb4",
+            init_command=tz.mysql_init_command(),
         )
         try:
             with connection.cursor() as cursor:

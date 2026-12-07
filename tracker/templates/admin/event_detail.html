@@ -5,7 +5,7 @@
 <p><a href="{{ url_for('admin.events', tenant=tenant.id if tenant else None) }}">&larr; Back to Events</a></p>
 <div class="page-head">
   <h1>{{ event.name }}</h1>
-  <span class="muted">{{ event.received_at }} · <code>{{ event.event_id }}</code></span>
+  <span class="muted">{{ event.received_at | localtime }} · <code>{{ event.event_id }}</code></span>
 </div>
 
 <div class="grid-2">

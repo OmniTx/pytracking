@@ -47,7 +47,7 @@
   <div class="panel">
     <h2>Forwarder &amp; Adapters</h2>
     <dl class="kv" style="margin-bottom:1rem">
-      <dt>Last delivery</dt><dd>{{ last_delivery or 'No completed deliveries recorded yet' }}</dd>
+      <dt>Last delivery</dt><dd>{{ (last_delivery | localtime) or 'No completed deliveries recorded yet' }}</dd>
       <dt>Built-in adapters</dt>
       <dd>
         {% for name in builtin_adapters %}<span class="pill pill-{{ name }}">{{ name }}</span> {% endfor %}

@@ -12,7 +12,7 @@
       <tbody>
         {% for row in rows %}
         <tr>
-          <td data-label="When" class="muted">{{ row.created_at }}</td>
+          <td data-label="When" class="muted">{{ row.created_at | localtime }}</td>
           <td data-label="Actor">{{ row.actor_email or '—' }}</td>
           <td data-label="Action"><code>{{ row.action }}</code></td>
           <td data-label="Target" class="muted">{{ row.target_type or '' }}{% if row.target_id %} #{{ row.target_id }}{% endif %}</td>

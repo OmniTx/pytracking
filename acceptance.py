@@ -68,6 +68,7 @@ def request(method, path, body=None, headers=None, timeout=25,
 
 def connect():
     import pymysql
+    from tracker import tz
 
     return pymysql.connect(
         host=os.environ["DB_HOST"],
@@ -76,6 +77,7 @@ def connect():
         password=os.environ["DB_PASSWORD"],
         connect_timeout=5,
         charset="utf8mb4",
+        init_command=tz.mysql_init_command(),
     )
 
 

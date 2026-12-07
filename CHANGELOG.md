@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 
 ### Added
 
+- **Configurable display & MySQL session timezone (`tracker/tz.py`)**: defaults
+  to `UTC+06:00` (`PYTRACKING_TIMEZONE=+06:00`, accepting offsets like `+06:00`,
+  `6+`, `UTC+6`, or IANA names like `Asia/Dhaka`), sets MySQL session
+  `time_zone` on every connection via `init_command`, keeps Unix epoch conversion
+  for Meta/GA4 accurate regardless of server OS timezone, and displays the active
+  timezone in the footer and **Admin -> System**.
+
 - **WooCommerce + GTM integration (`integrations/woocommerce/pytracking-woocommerce.php`)**:
   single-file WordPress/WooCommerce plugin (also downloadable from **Admin ->
   Sources & SDK**) with `dataLayer` sync, Meta Pixel `eventID` deduplication,

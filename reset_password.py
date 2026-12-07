@@ -22,6 +22,7 @@ if HERE not in sys.path:
 import pymysql  # noqa: E402
 
 from tracker import auth  # noqa: E402
+from tracker import tz  # noqa: E402
 from tracker.admin_store import AdminStore  # noqa: E402
 from tracker.env import load_env  # noqa: E402
 
@@ -45,6 +46,7 @@ def connect():
         password=os.environ["DB_PASSWORD"],
         connect_timeout=5,
         charset="utf8mb4",
+        init_command=tz.mysql_init_command(),
     )
 
 

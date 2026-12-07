@@ -21,6 +21,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
+from tracker import tz  # noqa: E402
 from tracker.env import load_env  # noqa: E402
 
 load_env()
@@ -74,6 +75,7 @@ def _open_db():
             password=os.environ["DB_PASSWORD"],
             connect_timeout=5,
             charset="utf8mb4",
+            init_command=tz.mysql_init_command(),
         ), False
 
     if _WORKER_DB is not None and getattr(_WORKER_DB, "open", False):
@@ -94,6 +96,7 @@ def _open_db():
         password=os.environ["DB_PASSWORD"],
         connect_timeout=5,
         charset="utf8mb4",
+        init_command=tz.mysql_init_command(),
     )
     return _WORKER_DB, True
 
@@ -165,7 +168,7 @@ def _log_note(message):
                             "pytracking-debug.log")
         with open(path, "a", encoding="utf-8") as handle:
             handle.write("--- {0} ---\n{1}\n".format(
-                time.strftime("%Y-%m-%d %H:%M:%S"), message))
+                tz.now_str(), message))
     except Exception:
         pass
 
@@ -179,7 +182,7 @@ def _log_traceback():
                             "pytracking-debug.log")
         with open(path, "a", encoding="utf-8") as handle:
             handle.write("--- {0} ---\n".format(
-                time.strftime("%Y-%m-%d %H:%M:%S")))
+                tz.now_str()))
             traceback.print_exc(file=handle)
     except Exception:
         pass

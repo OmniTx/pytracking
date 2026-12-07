@@ -22,6 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
+from tracker import tz  # noqa: E402
 from tracker.env import load_env  # noqa: E402
 from tracker.retention import (  # noqa: E402
     DEFAULT_BATCH,
@@ -56,6 +57,7 @@ def connect():
         password=os.environ["DB_PASSWORD"],
         connect_timeout=5,
         charset="utf8mb4",
+        init_command=tz.mysql_init_command(),
     )
 
 

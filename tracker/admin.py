@@ -20,7 +20,7 @@ import pymysql
 from flask import (Blueprint, current_app, flash, g, redirect, render_template,
                    request, session, url_for)
 
-from . import auth, crypto, masking
+from . import auth, crypto, masking, tz
 from .admin_store import AdminStore
 from .admin_tenants import TenantStore
 
@@ -45,6 +45,7 @@ def connect():
         password=os.environ["DB_PASSWORD"],
         connect_timeout=5,
         charset="utf8mb4",
+        init_command=tz.mysql_init_command(),
     )
 
 
@@ -579,22 +580,26 @@ def _escape(text):
 
 
 def _log_admin_failure(detail):
-    import time
-
     path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                         "pytracking-debug.log")
     with open(path, "a", encoding="utf-8") as handle:
         handle.write("--- {0} admin ---\n{1}\n".format(
-            time.strftime("%Y-%m-%d %H:%M:%S"), detail))
+            tz.now_str(), detail))
+
+
+@bp.app_template_filter("localtime")
+def _localtime_filter(value):
+    return tz.format_dt(value)
 
 
 @bp.app_context_processor
 def inject_globals():
-    """Template helpers: the signed-in user and CSRF token."""
+    """Template helpers: the signed-in user, CSRF token, and timezone."""
     return {"user": current_user() if request.path.startswith("/admin") else None,
             "csrf_token": csrf_token,
             "super_admin": is_super(current_user()) if
-            request.path.startswith("/admin") else False}
+            request.path.startswith("/admin") else False,
+            "timezone_label": tz.timezone_label()}
 
 
 def _tenant_arg(user):
@@ -760,10 +765,7 @@ def event_detail(event_id):
         "event_id": event["event_id"],
         "name": event["name"],
         "received_at": event.get("received_at"),
-        "received_at_unix": (
-            int(event["received_at"].timestamp())
-            if hasattr(event.get("received_at"), "timestamp") else 0
-        ),
+        "received_at_unix": tz.to_unix(event.get("received_at")),
         "payload": raw_payload,
         "user_agent": event.get("user_agent"),
         "source_origin": event.get("source_origin"),
@@ -1553,6 +1555,8 @@ def system_health():
          "Enabled" if os.environ.get("PYTRACKING_DEBUG") == "1" else "Off (normal)"),
         ("HTTPS session cookies", os.environ.get("PYTRACKING_INSECURE_COOKIES") != "1",
          "Secure only" if os.environ.get("PYTRACKING_INSECURE_COOKIES") != "1" else "Insecure (dev HTTP mode)"),
+        ("Timezone (PYTRACKING_TIMEZONE)", True,
+         "{0} · {1}".format(tz.timezone_label(), tz.now_str())),
     ]
     return render_template(
         "admin/system.html",

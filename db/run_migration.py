@@ -34,6 +34,7 @@ REPO_ROOT = os.path.dirname(SCRIPT_DIR)
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
+from tracker import tz  # noqa: E402
 from tracker.env import load_env  # noqa: E402
 
 load_env()
@@ -68,6 +69,7 @@ def connect():
             password=os.environ["DB_PASSWORD"],
             connect_timeout=5,
             autocommit=False,
+            init_command=tz.mysql_init_command(),
         )
     except Exception as exc:
         print(f"FATAL: unable to connect to MySQL: {exc}")

@@ -105,7 +105,7 @@
         <tbody>
           {% for event in recent %}
           <tr>
-            <td data-label="When" class="muted">{{ event.received_at }}</td>
+            <td data-label="When" class="muted">{{ event.received_at | localtime }}</td>
             <td data-label="Name">{{ event.name }}</td>
             <td data-label="Event id"><a href="{{ url_for('admin.event_detail', event_id=event.id, tenant=tenant.id if tenant else None) }}"><code>{{ event.event_id }}</code></a></td>
             <td data-label="Origin" class="muted">{{ event.source_origin or '—' }}</td>

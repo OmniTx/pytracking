@@ -53,7 +53,7 @@
             <td data-label="Key"><code>{{ key.masked }}</code></td>
             <td data-label="Kind"><span class="pill pill-{{ 'active' if key.kind == 'browser' else 'meta' }}">{{ key.kind }}</span></td>
             <td data-label="Active"><span class="pill pill-{{ 'active' if key.active else 'disabled' }}">{{ 'yes' if key.active else 'no' }}</span></td>
-            <td data-label="Created" class="muted">{{ key.created_at }}</td>
+            <td data-label="Created" class="muted">{{ key.created_at | localtime }}</td>
             <td class="actions">
               <form method="post" action="{{ url_for('admin.key_toggle', key_id=key.id) }}" class="inline">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
