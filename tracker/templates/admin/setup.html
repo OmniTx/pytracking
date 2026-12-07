@@ -8,6 +8,14 @@
     super-admin account. Nothing here is stored in plaintext after this page.</p>
   {% if blocked %}<div class="notice notice-error">{{ blocked }}</div>{% endif %}
   {% if error %}<div class="notice notice-error">{{ error }}</div>{% endif %}
+  {% if existing %}
+  <div class="notice notice-warning">
+    A tenant with the slug <code>{{ existing.slug }}</code> already exists
+    (<strong>{{ existing.name }}</strong>, id {{ existing.id }}).
+    Submitting again will attach your account to it rather than creating a
+    second tenant — its existing write keys, origins and destinations are kept.
+  </div>
+  {% endif %}
   {% if not blocked %}
   <form method="post" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf }}">

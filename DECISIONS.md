@@ -562,6 +562,25 @@ server's MariaDB rejected. The runner now skips statements whose error is
 with portable SQL. Verified: a re-run skips the existing column and still
 applies the `MODIFY`, while a genuine syntax error still aborts the run.
 
+### D28: The setup wizard attaches to an existing tenant by slug
+
+Reported from the live host: submitting the wizard with slug `herbsworld`,
+which already existed from Phase 1, returned 500 with a duplicate-key error.
+That is the *normal* path whenever the receiver was deployed before the admin,
+so the wizard was wrong, not the input.
+
+It now looks the slug up first:
+
+- **Slug absent** - create the tenant, its first write key and origin, as
+  before, and show the new key once.
+- **Slug present** - create only the super-admin account and attach it to the
+  existing tenant. No second tenant, no second key, and the existing write
+  keys, origins and destinations are untouched.
+
+The form warns before submitting when the slug is already taken, naming the
+tenant it will attach to. A failed write now reports the exception in the page
+instead of surfacing as a 500.
+
 ### D27: Two redirect defects found on the live host
 
 **A raw `//` in a query string is a 500 before Flask runs.** Signed out,

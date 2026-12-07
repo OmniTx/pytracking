@@ -295,10 +295,13 @@ def setup():
         # Credentials cannot be stored safely without a key; say so plainly.
         return render_template("admin/setup.html", blocked=(
             "PYTRACKING_SECRET_KEY is not set, so destination credentials "
-            "cannot be encrypted. Set it and reload."), csrf=csrf_token())
+            "cannot be encrypted. Set it and reload."), csrf=csrf_token(),
+            form={"email": "", "tenant_name": "", "tenant_slug": "",
+                  "origin": ""}, error=None, existing=None)
 
     error = None
     form = {"email": "", "tenant_name": "", "tenant_slug": "", "origin": ""}
+    existing = None
     if request.method == "POST":
         if not csrf_ok_for_login():
             error = "Your session expired. Reload the page and try again."
@@ -317,46 +320,69 @@ def setup():
             elif not form["tenant_slug"]:
                 error = "Enter a tenant slug."
             else:
-                _create_first_tenant(stores, form, password)
-                return redirect(url_for("admin.login"))
+                # A tenant with this slug may already exist, which is the
+                # normal case when the receiver was deployed before the admin.
+                # Attaching to it is what the operator usually wants, so offer
+                # that rather than failing on the unique key.
+                existing = stores.tenants.get_tenant_by_slug(form["tenant_slug"])
+                try:
+                    _create_admin(stores, form, password, existing)
+                except Exception as exc:
+                    error = "Setup failed: {0}".format(exc)
+                else:
+                    return redirect(url_for("admin.login"))
 
     return render_template("admin/setup.html", error=error, form=form,
-                           csrf=csrf_token(), blocked=None)
+                           csrf=csrf_token(), blocked=None, existing=existing)
 
 
-def _create_first_tenant(stores, form, password):
-    """Create the tenant, its first key and origin, and the super admin."""
+def _create_admin(stores, form, password, existing_tenant):
+    """Create the first admin, attaching to an existing tenant when the slug
+    is already taken (decision D28)."""
     import secrets
 
     connection = stores.connection
     with connection.cursor() as cursor:
-        cursor.execute(
-            "INSERT INTO tenants (name, slug, status) VALUES (%s, %s, 'active')",
-            (form["tenant_name"] or form["tenant_slug"], form["tenant_slug"]),
-        )
-        tenant_id = cursor.lastrowid
-        write_key = "wk_" + secrets.token_hex(16)
-        cursor.execute(
-            "INSERT INTO tenant_keys (tenant_id, write_key, active) "
-            "VALUES (%s, %s, 1)",
-            (tenant_id, write_key),
-        )
-        if form["origin"]:
+        if existing_tenant:
+            tenant_id = existing_tenant["id"]
+            write_key = None
+        else:
             cursor.execute(
-                "INSERT IGNORE INTO tenant_origins (tenant_id, origin) "
-                "VALUES (%s, %s)",
-                (tenant_id, form["origin"]),
+                "INSERT INTO tenants (name, slug, status) "
+                "VALUES (%s, %s, 'active')",
+                (form["tenant_name"] or form["tenant_slug"], form["tenant_slug"]),
             )
+            tenant_id = cursor.lastrowid
+            write_key = "wk_" + secrets.token_hex(16)
+            cursor.execute(
+                "INSERT INTO tenant_keys (tenant_id, write_key, active) "
+                "VALUES (%s, %s, 1)",
+                (tenant_id, write_key),
+            )
+            if form["origin"]:
+                cursor.execute(
+                    "INSERT IGNORE INTO tenant_origins (tenant_id, origin) "
+                    "VALUES (%s, %s)",
+                    (tenant_id, form["origin"]),
+                )
     connection.commit()
 
-    user_id = stores.admin.create_user(
+    stores.admin.create_user(
         form["email"].lower(), auth.hash_password(password),
         "super_admin", tenant_id=None)
-    stores.admin.audit(tenant_id, {"id": user_id, "email": form["email"]},
-                       "setup.completed",
-                       detail="tenant {0!r} created".format(form["tenant_slug"]))
-    flash("Setup complete. Your write key is shown once on the tenant page.",
-          "success")
+    stores.admin.audit(
+        tenant_id, {"email": form["email"]}, "setup.completed",
+        detail=("admin attached to existing tenant {0!r}".format(
+            form["tenant_slug"]) if existing_tenant else
+            "tenant {0!r} created".format(form["tenant_slug"])))
+    if write_key:
+        session["new_key"] = write_key
+    flash(
+        "Setup complete. Super-admin account created"
+        + (" and attached to the existing tenant {0!r}.".format(form["tenant_slug"])
+           if existing_tenant else ".")
+        + " Sign in to continue.",
+        "success")
 
 
 @bp.app_context_processor

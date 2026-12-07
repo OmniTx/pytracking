@@ -56,6 +56,25 @@ class TenantStore:
             "created_at": row[4],
         }
 
+    def get_tenant_by_slug(self, slug):
+        """Look a tenant up by slug, used by the setup wizard (D28)."""
+        with self.connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT id, slug, name, status, created_at FROM tenants "
+                "WHERE slug = %s",
+                (slug,),
+            )
+            row = cursor.fetchone()
+        if row is None:
+            return None
+        return {
+            "id": row[0],
+            "slug": row[1],
+            "name": row[2],
+            "status": row[3],
+            "created_at": row[4],
+        }
+
     # -- events -----------------------------------------------------------
 
     def count_events(self, tenant_id=None, since=None):
