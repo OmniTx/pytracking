@@ -661,14 +661,31 @@ def destination_test(destination_id):
     from .adapters import get_adapter
     from .adapters.base import SUCCESS
 
+    # A synthetic but *valid* event: Meta rejects a payload with no matchable
+    # user identifier ("You haven't added sufficient customer information
+    # parameter"), so the test carries a hashed email. The value is a fixed
+    # placeholder, not a real customer.
+    import hashlib
+
+    placeholder_email = hashlib.sha256(b"admin-test@example.invalid").hexdigest()
     sample = {
-        "row_id": 0, "tenant_id": tenant_id, "event_id": "test-" + auth.new_csrf_token()[:12],
-        "name": "page_view", "received_at": None,
+        "row_id": 0,
+        "tenant_id": tenant_id,
+        "event_id": "test-" + auth.new_csrf_token()[:12],
+        "name": "page_view",
+        "received_at": None,
         "received_at_unix": int(__import__("time").time()),
-        "payload": {"custom_data": {"test": True},
-                    "source": {"url": "https://example.invalid/test"}},
+        "payload": {
+            "user_data": {
+                "em": placeholder_email,
+                "client_user_agent": "pytracking-admin-test/1.0",
+            },
+            "custom_data": {"test": True},
+            "source": {"url": "https://example.invalid/test"},
+        },
         "user_agent": "pytracking-admin-test",
-        "source_origin": "admin-test", "consent_state": 1,
+        "source_origin": "admin-test",
+        "consent_state": 1,
     }
     try:
         adapter_class = get_adapter(row["type"])
@@ -685,10 +702,43 @@ def destination_test(destination_id):
             row["type"], status_code), "success")
     else:
         flash("Test event returned {0} (HTTP {1}): {2}".format(
-            verdict, status_code, (body or "")[:200]), "error")
+            verdict, status_code, _provider_message(body)), "error")
     audit("destination.test", "destination", destination_id,
           "{0} http={1}".format(verdict, status_code))
     return redirect(url_for("admin.destinations", tenant=tenant_id))
+
+
+def _provider_message(body, limit=400):
+    """Pull the useful sentence out of a provider error body.
+
+    Meta and TikTok both nest the reason under ``error``/``message``; printing
+    raw JSON buries it. Falls back to the trimmed body when the shape is
+    unexpected.
+    """
+    import json as _json
+
+    text = body or ""
+    try:
+        parsed = _json.loads(text)
+    except (TypeError, ValueError):
+        return text[:limit]
+    if not isinstance(parsed, dict):
+        return text[:limit]
+    error = parsed.get("error")
+    if isinstance(error, dict):
+        parts = [error.get("message")]
+        if error.get("error_user_title"):
+            parts.append(error["error_user_title"])
+        if error.get("error_user_msg"):
+            parts.append(error["error_user_msg"])
+        if error.get("code") is not None:
+            parts.append("code {0}".format(error["code"]))
+        joined = " — ".join(str(p) for p in parts if p)
+        if joined:
+            return joined[:limit]
+    if isinstance(parsed.get("message"), str):
+        return parsed["message"][:limit]
+    return text[:limit]
 
 
 # ---------------------------------------------------------------------------

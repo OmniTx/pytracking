@@ -562,6 +562,22 @@ server's MariaDB rejected. The runner now skips statements whose error is
 with portable SQL. Verified: a re-run skips the existing column and still
 applies the `MODIFY`, while a genuine syntax error still aborts the run.
 
+### D29: The test-event button sends a matchable identifier
+
+Reported from the live host: "Send test event" against Meta returned
+`(#100) Invalid parameter — You haven't added sufficient customer information
+parameter` (subcode 2804050). The synthetic event carried no `user_data`, and
+Meta requires at least one of `em`/`ph`/`fbp`/`fbc`, so the button could never
+succeed against Meta — a working destination looked broken.
+
+The sample now carries a fixed placeholder hashed email
+(`sha256("admin-test@example.invalid")`), which is not a real customer but
+satisfies the identifier requirement. A test asserts the mapped payload always
+contains one of the four identifiers, so this cannot regress.
+
+The flash message also flattens provider errors now: Meta and TikTok nest the
+reason inside `error`, and printing raw JSON buried the one useful sentence.
+
 ### D28: The setup wizard attaches to an existing tenant by slug
 
 Reported from the live host: submitting the wizard with slug `herbsworld`,
