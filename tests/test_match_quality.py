@@ -341,6 +341,104 @@ class NewAdapterShapeTests(unittest.TestCase):
                 self.assertIsNone(adapter.map(_event(consent_signals=denied)))
 
 
+class StoredEventPathTests(unittest.TestCase):
+    """The IP must survive the real store -> adapter chain, not just a fixture.
+
+    The admin's test button builds its own sample event, so a 200 from it says
+    nothing about whether a stored row's columns reach the adapter. That gap
+    was live: the test event showed "Email, User agent" with no IP, and it
+    looked like the enrichment worked.
+    """
+
+    #: A row exactly as migration 005 leaves it: client_ip at index 9,
+    #: consent_signals at index 10.
+    ROW = (
+        1,
+        1,
+        "ord-1042",
+        "purchase",
+        None,
+        '{"user_data":{"em":"' + "a" * 64 + '"},"custom_data":'
+        '{"value":49.99,"currency":"USD"},'
+        '"source":{"url":"https://herbsworld.net/thanks"}}',
+        "Mozilla/5.0 (iPhone)",
+        "https://herbsworld.net",
+        None,
+        "203.0.113.42",
+        '{"ad_user_data":"granted"}',
+    )
+
+    def _load(self):
+        from tracker.store import MySQLStore
+
+        row = self.ROW
+
+        class Cursor:
+            def execute(self, *a, **k):
+                pass
+
+            def fetchone(self):
+                return row
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                pass
+
+        class Connection:
+            def cursor(self):
+                return Cursor()
+
+        return MySQLStore(Connection()).load_event(1)
+
+    def test_store_reads_the_new_columns(self):
+        event = self._load()
+        self.assertEqual(event["client_ip"], "203.0.113.42")
+        self.assertEqual(event["consent_signals"], {"ad_user_data": "granted"})
+
+    def test_meta_receives_the_ip_from_a_stored_row(self):
+        from tracker.adapters.meta import MetaAdapter
+
+        payload = MetaAdapter({"pixel_id": "118", "access_token": "t"}).map(
+            self._load())
+        user = payload["data"][0]["user_data"]
+        self.assertEqual(user["client_ip_address"], "203.0.113.42")
+        self.assertIn("em", user)
+        self.assertIn("client_user_agent", user)
+
+    def test_ga4_receives_the_ip_override_from_a_stored_row(self):
+        from tracker.adapters.ga4 import GA4Adapter
+
+        payload = GA4Adapter({"measurement_id": "G-X", "api_secret": "s"}).map(
+            self._load())
+        self.assertEqual(
+            payload["events"][0]["params"]["ip_override"], "203.0.113.42")
+
+    def test_a_denied_signal_withholds_a_stored_row(self):
+        from tracker.adapters.meta import MetaAdapter
+
+        event = self._load()
+        event["consent_signals"] = {"ad_user_data": "denied"}
+        self.assertIsNone(
+            MetaAdapter({"pixel_id": "1", "access_token": "t"}).map(event))
+
+
+class AdminTestEventTests(unittest.TestCase):
+    """The admin's test event must carry the same shape as a live one."""
+
+    def test_sample_event_includes_client_ip(self):
+        import inspect
+
+        from tracker import admin
+
+        source = inspect.getsource(admin.destination_test)
+        self.assertIn('"client_ip"', source,
+                      "the test event omits the IP, so that field is untested")
+        self.assertIn("203.0.113.", source,
+                      "use a documentation-range address, never a real one")
+
+
 class RegistryTests(unittest.TestCase):
     def test_all_expected_types_registered(self):
         from tracker.adapters import registered_types

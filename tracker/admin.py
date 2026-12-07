@@ -790,6 +790,12 @@ def destination_test(destination_id):
         "user_agent": "pytracking-admin-test",
         "source_origin": "admin-test",
         "consent_state": 1,
+        # A documentation-range address (RFC 5737), never a real visitor's.
+        # Included so the test exercises the same user_data shape as a live
+        # event: without it the IP field was silently untested, and a payload
+        # that Meta rejects for that field would only fail in production.
+        "client_ip": "203.0.113.9",
+        "consent_signals": {},
     }
     try:
         adapter_class = get_adapter(row["type"])
