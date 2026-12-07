@@ -553,6 +553,10 @@ DESTINATION_FIELDS = {
     "tiktok": [("pixel_code", "Pixel code", None)],
 }
 
+#: Config keys that identify a destination. A saved config with none of these
+#: means the stored value could not be read, not that the user meant to clear it.
+_IDENTIFIER_KEYS = ("pixel_id", "measurement_id", "pixel_code")
+
 
 def _destination_fields(form, existing=None):
     """Build a config dict from the form, keeping an existing credential."""
@@ -648,9 +652,52 @@ def destination_save(destination_id):
         return redirect(url_for("admin.destinations"))
 
     dest_type, config = _destination_fields(request.form, existing)
-    stores.tenants.save_destination(
-        tenant_id, dest_type, request.form.get("name") or existing["name"],
-        config, destination_id=destination_id)
+
+    # Guard against a silent wipe: if the form posted no identifiers at all,
+    # the config that was read must have been empty. That happens when the row
+    # cannot be decrypted - typically a worker holding a different
+    # PYTRACKING_SECRET_KEY - and saving would overwrite the real config with
+    # nothing.
+    if not any(k in config for k in _IDENTIFIER_KEYS):
+        flash("Refusing to save: no identifiers were read from the stored "
+              "config, so the existing value could not be decrypted. "
+              "PYTRACKING_SECRET_KEY is probably not the key that encrypted "
+              "this row.", "error")
+        audit("destination.update_blocked", "destination", destination_id,
+              "config unreadable")
+        return redirect(url_for("admin.destinations", tenant=tenant_id))
+
+    try:
+        saved_id = stores.tenants.save_destination(
+            tenant_id, dest_type, request.form.get("name") or existing["name"],
+            config, destination_id=destination_id)
+    except Exception as exc:
+        flash("Save failed: {0}: {1}".format(type(exc).__name__, exc), "error")
+        audit("destination.update_failed", "destination", destination_id,
+              "{0}: {1}".format(type(exc).__name__, exc))
+        return redirect(url_for("admin.destination_form",
+                                destination_id=destination_id,
+                                tenant=tenant_id))
+
+    if not saved_id:
+        flash("Save matched no row — the destination may belong to another "
+              "tenant.", "error")
+        return redirect(url_for("admin.destinations", tenant=tenant_id))
+
+    # Read it back: if the write silently did nothing (a stale cache, a
+    # truncated column), saying "saved" would be a lie and the operator would
+    # be left wondering why the list still shows the old value.
+    fresh = stores.tenants.get_destination(destination_id, tenant_id)
+    expected = config.get("test_event_code")
+    actual = (fresh or {}).get("config", {}).get("test_event_code")
+    if expected != actual:
+        flash("Saved, but reading it back shows test_event_code={0!r} instead "
+              "of {1!r}. Check PYTRACKING_SECRET_KEY matches the key that "
+              "encrypted this row.".format(actual, expected), "error")
+        audit("destination.verify_failed", "destination", destination_id,
+              "wanted {0!r} got {1!r}".format(expected, actual))
+        return redirect(url_for("admin.destinations", tenant=tenant_id))
+
     audit("destination.update", "destination", destination_id, dest_type)
     flash("Destination saved.", "success")
     return redirect(url_for("admin.destinations", tenant=tenant_id))
