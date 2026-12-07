@@ -17,7 +17,7 @@ import functools
 import os
 
 import pymysql
-from flask import (Blueprint, current_app, flash, redirect, render_template,
+from flask import (Blueprint, current_app, flash, g, redirect, render_template,
                    request, session, url_for)
 
 from . import auth, crypto, masking
@@ -64,19 +64,32 @@ class _Stores:
 
 
 def get_stores():
-    stores = getattr(current_app, "_admin_stores", None)
+    """Return this request's stores, opening one connection lazily.
+
+    The teardown hook is registered once, at blueprint registration, via
+    ``bp.record_once``. Registering it from here raised AssertionError on the
+    second request - Flask forbids adding teardown handlers once the app has
+    handled its first request - which surfaced as a 500 on every admin page
+    after a restart.
+    """
+    stores = getattr(g, "admin_stores", None)
     if stores is None:
         stores = _Stores(connect())
-        current_app._admin_stores = stores
-        current_app.teardown_appcontext(_close_stores)
+        g.admin_stores = stores
     return stores
 
 
 def _close_stores(_exception=None):
-    stores = getattr(current_app, "_admin_stores", None)
+    stores = getattr(g, "admin_stores", None)
     if stores is not None:
         stores.close()
-        current_app._admin_stores = None
+        g.admin_stores = None
+
+
+@bp.record_once
+def _register_teardown(state):
+    """Attach the teardown hook when the blueprint is registered."""
+    state.app.teardown_appcontext(_close_stores)
 
 
 def current_user():
@@ -528,19 +541,40 @@ def event_detail(event_id):
 # ---------------------------------------------------------------------------
 
 
+#: Editable non-secret fields per adapter type: (name, label, hint).
+DESTINATION_FIELDS = {
+    "meta": [
+        ("pixel_id", "Pixel / dataset id", None),
+        ("api_version", "API version", "default v20.0"),
+        ("test_event_code", "Test event code",
+         "from Events Manager > Test Events; leave blank for live data"),
+    ],
+    "ga4": [("measurement_id", "Measurement id", None)],
+    "tiktok": [("pixel_code", "Pixel code", None)],
+}
+
+
 def _destination_fields(form, existing=None):
     """Build a config dict from the form, keeping an existing credential."""
     mapping = {
-        "meta": [("pixel_id", "pixel_id"), ("api_version", "api_version")],
+        "meta": [("pixel_id", "pixel_id"), ("api_version", "api_version"),
+                 ("test_event_code", "test_event_code")],
         "ga4": [("measurement_id", "measurement_id")],
         "tiktok": [("pixel_code", "pixel_code")],
     }
     dest_type = form.get("type") or (existing or {}).get("type") or "meta"
     config = dict((existing or {}).get("config") or {})
     for field, key in mapping.get(dest_type, []):
+        if field not in form:
+            continue
         value = (form.get(field) or "").strip()
         if value:
             config[key] = value
+        elif field == "test_event_code":
+            # Clearing the field removes the code rather than keeping a stale
+            # one: an old code means events keep going to Test Events and never
+            # reach live data, which is confusing to debug.
+            config.pop(key, None)
     for key in ("access_token", "api_secret"):
         value = (form.get(key) or "").strip()
         if value:
@@ -595,6 +629,7 @@ def destination_form(destination_id):
         return redirect(url_for("admin.destinations"))
     row["shown"], row["redacted"] = masking.mask_config(row["config"])
     return render_template("admin/destination_form.html", dest=row, error=None,
+                           fields=DESTINATION_FIELDS.get(row["type"], []),
                            tenant=_tenant_record(tenant_id))
 
 

@@ -9,14 +9,19 @@
   <form method="post" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="tenant" value="{{ tenant.id }}">
+    <input type="hidden" name="type" value="{{ dest.type }}">
     <label for="name">Name</label>
     <input id="name" name="name" value="{{ dest.name }}" required>
-    {% for key, value in dest.shown.items() %}
-      {% if key not in ['name'] %}
-      <label for="{{ key }}">{{ key }}</label>
-      <input id="{{ key }}" name="{{ key }}" value="{{ value }}">
-      {% endif %}
+
+    {# Every field the adapter understands is rendered, even when unset, so a
+       missing value can be filled in without editing the database. #}
+    {% for field, label, hint in fields %}
+    <label for="{{ field }}">{{ label }}{% if hint %} <span class="muted">({{ hint }})</span>{% endif %}</label>
+    <input id="{{ field }}" name="{{ field }}"
+           value="{{ dest.shown.get(field, '') }}"
+           {% if field == 'test_event_code' %}placeholder="TEST12345"{% endif %}>
     {% endfor %}
+
     {% for key in dest.redacted %}
     <label for="{{ key }}">{{ key }} <span class="muted">(leave blank to keep)</span></label>
     <input id="{{ key }}" name="{{ key }}" type="password" autocomplete="off">

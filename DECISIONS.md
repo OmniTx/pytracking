@@ -562,6 +562,38 @@ server's MariaDB rejected. The runner now skips statements whose error is
 with portable SQL. Verified: a re-run skips the existing column and still
 applies the `MODIFY`, while a genuine syntax error still aborts the run.
 
+### D30: Per-request state lives on `flask.g`, and teardown is registered once
+
+Reported from the live host: every admin page 500'd after a restart with
+`AssertionError: The setup method 'teardown_appcontext' can no longer be called
+on the application once it has handled its first request`.
+
+`get_stores()` cached the connection on `current_app` and registered the
+teardown hook there too. The hook was therefore added during request handling,
+so request one worked and request two raised. Two changes:
+
+- the stores are cached on `flask.g`, which is per-request, so a connection
+  cannot leak across requests;
+- the teardown hook is registered once, at blueprint registration, through
+  `bp.record_once`.
+
+Flask only enforces the "no setup after first request" rule when `TESTING` is
+off, which is why the unit tests passed and the host failed. The regression
+test therefore runs with `TESTING` disabled on purpose. Mutation-checked by
+restoring the per-request registration: two tests fail, one on the connection
+leak and one on the registration count.
+
+### D31: The destination form exposes every adapter field
+
+`test_event_code` was supported by the Meta adapter but had no input, so it
+could not be set from the UI - it required editing the database. The add and
+edit forms now render every field the adapter understands, even when unset,
+driven by `DESTINATION_FIELDS` so the two cannot drift apart again.
+
+Clearing the field removes the key rather than keeping a stale value: a
+leftover test code keeps sending real events to Events Manager's Test Events
+and they never reach live data, which is a confusing thing to debug.
+
 ### D29: The test-event button sends a matchable identifier
 
 Reported from the live host: "Send test event" against Meta returned
