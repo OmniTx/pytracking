@@ -16,6 +16,14 @@
         {% for key, value in dest.shown.items() %}
           <code>{{ key }}={{ value }}</code>{% if not loop.last %}<br>{% endif %}
         {% endfor %}
+        {% if dest.type == 'meta' %}
+          <br>
+          {% if dest.shown.get('test_event_code') %}
+            <span class="pill pill-active">test mode</span>
+          {% else %}
+            <span class="muted">live data (no test code)</span>
+          {% endif %}
+        {% endif %}
       </td>
       <td>
         {% if dest.redacted %}

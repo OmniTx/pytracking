@@ -733,8 +733,12 @@ def destination_test(destination_id):
         return redirect(url_for("admin.destinations", tenant=tenant_id))
 
     if verdict == SUCCESS:
-        flash("Test event accepted by {0} (HTTP {1}).".format(
-            row["type"], status_code), "success")
+        used = (row["config"] or {}).get("test_event_code")
+        flash("Test event accepted by {0} (HTTP {1}){2}.".format(
+            row["type"], status_code,
+            " — sent with test_event_code {0}; it should appear under Test "
+            "Events within a minute".format(used) if used else
+            " — no test_event_code set, so it went to live data"), "success")
     else:
         flash("Test event returned {0} (HTTP {1}): {2}".format(
             verdict, status_code, _provider_message(body)), "error")
