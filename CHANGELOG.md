@@ -201,6 +201,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Verified
 
+- **Phase 4 accepted on the live host (2026-11-23).** Signed in to `/admin`,
+  both destinations listed with credentials shown only as `set`, and editing a
+  destination persisted `test_event_code=TEST62327` (`test mode` badge shown).
+  "Send test event" then reached Meta with the code attached: Events Manager
+  switched from "Waiting for activity" to **"Receiving activity"**, and the
+  event appeared with **Received From: Server**, **Setup Method: Manual Setup**
+  and **User data keys: Email, User agent**. That is the Conversions API path
+  working, distinct from the browser pixel that had been appearing before.
+
 - **Phase 3 accepted against real providers (2026-11-23).** A live `page_view`
   event (`live-c4e8825e6fe4`, origin `https://my.herbsworld.net`, hashed email
   in `user_data`) produced two deliveries, both delivered on the first attempt:

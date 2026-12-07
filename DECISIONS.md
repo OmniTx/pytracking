@@ -585,6 +585,12 @@ tenant must produce no `tenant_id = %s` clause and no trailing NULL, while a
 real tenant must still be restricted. This matters - dropping the clause is
 correct for a super admin and would be a security hole for anyone else.
 
+**Accepted 2026-11-23:** with the fix deployed, the edit persisted
+`test_event_code=TEST62327`, the list showed `test mode`, and "Send test event"
+produced a Meta event that Events Manager reported as *Received From: Server /
+Manual Setup* with *User data keys: Email, User agent*. That is the full CAPI
+path working, distinct from the browser pixel that was appearing before.
+
 ### D30: Per-request state lives on `flask.g`, and teardown is registered once
 
 Reported from the live host: every admin page 500'd after a restart with
