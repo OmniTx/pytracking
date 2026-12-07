@@ -10,10 +10,17 @@ from .base import (
     consent_denied,
     custom_data,
     post_json,
+    source,
     user_data,
 )
 
 MEASUREMENT_URL = "https://www.google-analytics.com/mp/collect"
+
+# GA4 uses ``begin_checkout`` where our SDK/WooCommerce plugin uses ``checkout``.
+GA4_EVENT_NAMES = {
+    "checkout": "begin_checkout",
+}
+_META_ONLY_PARAMS = frozenset(["content_ids", "content_type", "contents", "content_name", "num_items"])
 
 
 class GA4Adapter(Adapter):
@@ -47,7 +54,36 @@ class GA4Adapter(Adapter):
             or data.get("fbp")
             or event["event_id"]
         )
-        params = dict(custom_data(event))
+        raw_custom = custom_data(event)
+        params = {k: v for k, v in raw_custom.items() if k not in _META_ONLY_PARAMS}
+        if "order_id" in raw_custom and "transaction_id" not in params:
+            params["transaction_id"] = str(raw_custom["order_id"])
+        if "items" not in params:
+            if isinstance(raw_custom.get("contents"), list) and raw_custom["contents"]:
+                params["items"] = [
+                    {
+                        "item_id": str(c.get("id") or ""),
+                        "quantity": int(c.get("quantity") or 1),
+                        **({"price": c["item_price"]} if c.get("item_price") is not None else {}),
+                    }
+                    for c in raw_custom["contents"]
+                    if isinstance(c, dict) and c.get("id")
+                ]
+            elif isinstance(raw_custom.get("content_ids"), list) and raw_custom["content_ids"]:
+                params["items"] = [
+                    {
+                        "item_id": str(cid),
+                        **({"item_name": str(raw_custom["content_name"])} if raw_custom.get("content_name") else {}),
+                        "quantity": int(raw_custom.get("quantity") or 1),
+                    }
+                    for cid in raw_custom["content_ids"]
+                    if cid
+                ]
+        src = source(event)
+        if src.get("url") and "page_location" not in params:
+            params["page_location"] = src["url"]
+        if src.get("referrer") and "page_referrer" not in params:
+            params["page_referrer"] = src["referrer"]
         params["event_id"] = event["event_id"]
         agent = client_user_agent(event)
         if agent:
@@ -56,7 +92,8 @@ class GA4Adapter(Adapter):
         # event; a server-side call has no session, so state it plainly.
         params.setdefault("engagement_time_msec", 1)
 
-        item = {"name": event["name"], "params": params}
+        event_name = GA4_EVENT_NAMES.get(event["name"], event["name"])
+        item = {"name": event_name, "params": params}
         # Measurement Protocol accepts an IP override per event.
         ip = client_ip(event)
         if ip:

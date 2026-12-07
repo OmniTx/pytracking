@@ -36,17 +36,26 @@ class Pytracking_WooCommerce {
         if (!$product) {
             return;
         }
+        $sku_or_id = (string) ($product->get_sku() ?: $product->get_id());
+        $qty = max(1, (int) $quantity);
+        $unit_price = (float) $product->get_price();
         $queued = WC()->session->get('_pytracking_atc_queue', array());
         $queued[] = array(
             'name' => 'add_to_cart',
             'meta' => 'AddToCart',
             'props' => array(
                 'currency'     => get_woocommerce_currency(),
-                'value'        => round((float) $product->get_price() * max(1, (int) $quantity), 2),
-                'content_ids'  => array((string) ($product->get_sku() ?: $product->get_id())),
+                'value'        => round($unit_price * $qty, 2),
+                'content_ids'  => array($sku_or_id),
                 'content_name' => $product->get_name(),
                 'content_type' => 'product',
-                'quantity'     => max(1, (int) $quantity),
+                'quantity'     => $qty,
+                'items'        => array(array(
+                    'item_id'   => $sku_or_id,
+                    'item_name' => $product->get_name(),
+                    'quantity'  => $qty,
+                    'price'     => $unit_price,
+                )),
             ),
         );
         WC()->session->set('_pytracking_atc_queue', $queued);
@@ -91,6 +100,7 @@ class Pytracking_WooCommerce {
             'datalayer'     => 1,
             'meta_dedupe'   => 1,
             'meta_pixel_id' => '',
+            'gtm_id'        => '',
             'server_key'    => '',
             'server_secret' => '',
         );
@@ -124,6 +134,8 @@ class Pytracking_WooCommerce {
         $out['datalayer']     = !empty($input['datalayer']) ? 1 : 0;
         $out['meta_dedupe']   = !empty($input['meta_dedupe']) ? 1 : 0;
         $out['meta_pixel_id'] = preg_replace('/[^0-9]/', '', isset($input['meta_pixel_id']) ? (string) $input['meta_pixel_id'] : '');
+        $raw_gtm = strtoupper(preg_replace('/[^A-Za-z0-9-]/', '', isset($input['gtm_id']) ? (string) $input['gtm_id'] : ''));
+        $out['gtm_id'] = preg_match('/^GTM-[A-Z0-9]+$/', $raw_gtm) ? $raw_gtm : '';
         $out['server_key']    = sanitize_text_field(isset($input['server_key']) ? $input['server_key'] : '');
         $out['server_secret'] = sanitize_text_field(isset($input['server_secret']) ? $input['server_secret'] : '');
         return $out;
@@ -172,6 +184,13 @@ class Pytracking_WooCommerce {
                         <td>
                             <input id="pt_pixel" type="text" class="regular-text" name="<?php echo esc_attr(self::OPTION_KEY); ?>[meta_pixel_id]" value="<?php echo esc_attr($s['meta_pixel_id']); ?>" placeholder="e.g. 1180740448241297">
                             <p class="description">Recommended if you removed PixelYourSite and do not load Meta Pixel via GTM. Loads <code>fbevents.js</code> cleanly and sends paired Browser + Server events with the exact same <code>event_id</code>.</p>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row"><label for="pt_gtm">GTM Container ID (optional)</label></th>
+                        <td>
+                            <input id="pt_gtm" type="text" class="regular-text" name="<?php echo esc_attr(self::OPTION_KEY); ?>[gtm_id]" value="<?php echo esc_attr($s['gtm_id']); ?>" placeholder="GTM-XXXXXXX">
+                            <p class="description">Optional: loads Google Tag Manager in <code>&lt;head&gt;</code> automatically (replaces GTM4WP / manual snippets) while pytracking pushes <code>pt_page_view</code>, <code>pt_view_item</code>, <code>pt_add_to_cart</code>, <code>pt_checkout</code>, and <code>pt_purchase</code> into <code>window.dataLayer</code>.</p>
                         </td>
                     </tr>
                     <tr>
@@ -240,6 +259,7 @@ class Pytracking_WooCommerce {
         $sdk_url = $s['server_url'] . (!empty($s['stealth_mode']) ? '/m/sdk.js' : '/static/pytracking.js');
         $collect_url = $s['server_url'] . (!empty($s['stealth_mode']) ? '/c/ev' : '/api/v2/ev');
         $pixel_id = !empty($s['meta_pixel_id']) ? preg_replace('/[^0-9]/', '', (string) $s['meta_pixel_id']) : '';
+        $gtm_id = (!empty($s['gtm_id']) && preg_match('/^GTM-[A-Z0-9]+$/', (string) $s['gtm_id'])) ? (string) $s['gtm_id'] : '';
         $adv_match = array();
         $received_order = $this->get_received_order();
         if ($received_order) {
@@ -251,6 +271,18 @@ class Pytracking_WooCommerce {
             }
         }
         $debug_mode = !empty($_GET['pt_debug']);
+        if ($gtm_id !== '') : ?>
+        <script data-no-optimize="1" data-cfasync="false" nowprocket>
+        if (!window._ptGtmInited) {
+            window._ptGtmInited = true;
+            window.dataLayer = window.dataLayer || [];
+            (function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});
+            var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';
+            j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;
+            f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer',<?php echo wp_json_encode($gtm_id); ?>);
+        }
+        </script>
+        <?php endif;
         if ($pixel_id !== '') : ?>
         <script data-no-optimize="1" data-cfasync="false" nowprocket>
         !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
@@ -349,6 +381,12 @@ class Pytracking_WooCommerce {
                             'id'         => $pid_or_sku,
                             'quantity'   => 1,
                             'item_price' => $price,
+                        )),
+                        'items'        => array(array(
+                            'item_id'   => $pid_or_sku,
+                            'item_name' => $product->get_name(),
+                            'quantity'  => 1,
+                            'price'     => $price,
                         )),
                     ),
                 );

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 
 ### Added
 
+- **GA4 ecommerce normalization & built-in GTM loader (`tracker/adapters/ga4.py`, `integrations/woocommerce/pytracking-woocommerce.php`)**:
+  - Normalized `checkout` → `begin_checkout`, copied `order_id` → `transaction_id`, stripped Meta-only params (`content_ids`/`contents`/`content_type`), synthesized GA4 `items` when only Meta `contents`/`content_ids` are present, and forwarded `page_location`/`page_referrer`.
+  - Added `items` to WooCommerce `view_item` and `add_to_cart` events and added an optional **GTM Container ID (`GTM-XXXXXXX`)** loader setting directly in **WooCommerce → pytracking**.
 - **Write/Server key management (`tracker/admin.py`, `tracker/admin_tenants.py`, `settings.html`, `static/admin.css`)**:
   added **+ Store key pair (`wk_` + `sk_`)** one-click generation, persistent
   multi-key banner tray with **Dismiss** (so generating/revealing keys never

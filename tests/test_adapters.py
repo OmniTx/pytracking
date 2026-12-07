@@ -204,6 +204,29 @@ class GA4AdapterTests(unittest.TestCase):
         self.assertEqual(self.make("http://127.0.0.1:1/").map(event)["client_id"],
                          "evt-1")
 
+    def test_map_normalizes_checkout_and_woocommerce_ecommerce_for_ga4(self):
+        ev = make_event("checkout")
+        payload = self.make("http://127.0.0.1:1/").map(ev)
+        self.assertEqual(payload["events"][0]["name"], "begin_checkout")
+        self.assertEqual(payload["events"][0]["params"]["page_location"], "https://shop.example/p/1")
+
+        pur = make_event("purchase")
+        pur["payload"]["custom_data"] = {
+            "order_id": "2997",
+            "value": 120.0,
+            "currency": "BDT",
+            "content_ids": ["SKU1"],
+            "contents": [{"id": "SKU1", "quantity": 2, "item_price": 60.0}],
+            "content_type": "product",
+        }
+        p_out = self.make("http://127.0.0.1:1/").map(pur)["events"][0]
+        self.assertEqual(p_out["name"], "purchase")
+        self.assertEqual(p_out["params"]["transaction_id"], "2997")
+        self.assertEqual(p_out["params"]["items"], [{"item_id": "SKU1", "quantity": 2, "price": 60.0}])
+        self.assertNotIn("content_ids", p_out["params"])
+        self.assertNotIn("contents", p_out["params"])
+        self.assertNotIn("content_type", p_out["params"])
+
     def test_204_is_success(self):
         with HTTPServerFixture("", 204) as server:
             status, body, verdict = self.make(server.url).deliver(make_event())

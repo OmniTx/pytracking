@@ -344,6 +344,7 @@ class StapeAdminScreensTests(unittest.TestCase):
         self.assertIn(b"_ptMetaInited", resp.data)
         self.assertIn(b"data-no-optimize", resp.data)
         self.assertIn(b"wcf-key", resp.data)
+        self.assertIn(b"gtm_id", resp.data)
 
     def test_event_detail_shows_per_destination_mapped_payload(self):
         body = self.client.get("/admin/events/1").get_data(as_text=True)
