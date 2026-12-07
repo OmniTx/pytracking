@@ -26,11 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
   - Updated default instant forwarding (`PYTRACKING_INSTANT_FORWARD=1` / `inline`) to flush immediately on the already-open DB connection inside `/api/v2/ev`, `/c/ev`, and `/api/v2/wh/<provider>` before returning `204`, ensuring reliable `<1s` delivery on cPanel LiteSpeed/CloudLinux hosts that freeze daemon threads after HTTP responses (set `async` for daemon thread or `0` for cron-only).
   - Always show **Deliver queued / pending now** on **Admin -> Deliveries** even before events are materialised into `deliveries` rows.
 - **WooCommerce built-in Meta Pixel loader (`integrations/woocommerce/pytracking-woocommerce.php`)**:
-  added optional `Meta Pixel ID` setting (for sites replacing PixelYourSite
-  directly), customer advanced-matching keys on `Purchase`, `order-received`
-  query-key fallback, `processing` status server-purchase hook (for COD /
-  mobile payments), and full `contents` / `num_items` parity between browser
-  `fbq()` and server CAPI events using shared `wc-<order_id>` deduplication.
+  consolidated `fbq('init')` into a single `<head>` initialization (including
+  order customer match keys on Thank You pages to avoid duplicate-pixel
+  warnings), added cache/defer bypass attributes (`data-no-optimize`,
+  `data-cfasync="false"`, `nowprocket`) for LiteSpeed/WP Rocket compatibility,
+  and added `?pt_debug=1` browser console verification logging.
 - **Configurable display & MySQL session timezone (`tracker/tz.py`)**: defaults
   to `UTC+06:00` (`PYTRACKING_TIMEZONE=+06:00`, accepting offsets like `+06:00`,
   `6+`, `UTC+6`, or IANA names like `Asia/Dhaka`), sets MySQL session

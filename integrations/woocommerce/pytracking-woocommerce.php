@@ -194,6 +194,35 @@ class Pytracking_WooCommerce {
         <?php
     }
 
+    private function get_received_order() {
+        if (!function_exists('is_order_received_page') || !is_order_received_page()) {
+            return false;
+        }
+        $order_id = absint(get_query_var('order-received'));
+        if (!$order_id && !empty($_GET['key'])) {
+            $order_id = wc_get_order_id_by_order_key(sanitize_text_field(wp_unslash($_GET['key'])));
+        }
+        $order = $order_id ? wc_get_order($order_id) : false;
+        if (!$order || !is_a($order, 'WC_Order') || $order->has_status(array('failed', 'cancelled', 'trash'))) {
+            return false;
+        }
+        return $order;
+    }
+
+    private function order_user_data($order) {
+        $data = array();
+        if ($order->get_billing_email()) $data['em'] = $this->sha256_norm($order->get_billing_email());
+        if ($order->get_billing_phone()) $data['ph'] = $this->sha256_norm($order->get_billing_phone(), true);
+        if ($order->get_billing_first_name()) $data['fn'] = $this->sha256_norm($order->get_billing_first_name());
+        if ($order->get_billing_last_name()) $data['ln'] = $this->sha256_norm($order->get_billing_last_name());
+        if ($order->get_billing_country()) $data['country'] = strtolower($order->get_billing_country());
+        if ($order->get_billing_state()) $data['st'] = strtolower($order->get_billing_state());
+        if ($order->get_billing_city()) $data['ct'] = strtolower($order->get_billing_city());
+        if ($order->get_billing_postcode()) $data['zp'] = strtolower($order->get_billing_postcode());
+        if ($order->get_customer_id()) $data['external_id'] = (string) $order->get_customer_id();
+        return $data;
+    }
+
     public function render_head_sdk() {
         if (is_admin()) {
             return;
@@ -206,34 +235,47 @@ class Pytracking_WooCommerce {
         $collect_url = $s['server_url'] . (!empty($s['stealth_mode']) ? '/c/ev' : '/api/v2/ev');
         $pixel_id = !empty($s['meta_pixel_id']) ? preg_replace('/[^0-9]/', '', (string) $s['meta_pixel_id']) : '';
         $adv_match = array();
-        if (is_user_logged_in()) {
+        $received_order = $this->get_received_order();
+        if ($received_order) {
+            $adv_match = $this->order_user_data($received_order);
+        } elseif (is_user_logged_in()) {
             $u = wp_get_current_user();
             if (!empty($u->user_email)) {
                 $adv_match['em'] = $this->sha256_norm($u->user_email);
             }
         }
+        $debug_mode = !empty($_GET['pt_debug']);
         if ($pixel_id !== '') : ?>
-        <script>
+        <script data-no-optimize="1" data-cfasync="false" nowprocket>
         !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
         n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
         n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
         t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,
         document,'script','https://connect.facebook.net/en_US/fbevents.js');
-        fbq('init', <?php echo wp_json_encode($pixel_id); ?><?php if (!empty($adv_match)) : ?>, <?php echo wp_json_encode($adv_match); ?><?php endif; ?>);
+        if (!window._ptMetaInited) {
+            window._ptMetaInited = true;
+            fbq('init', <?php echo wp_json_encode($pixel_id); ?><?php if (!empty($adv_match)) : ?>, <?php echo wp_json_encode($adv_match); ?><?php endif; ?>);
+        }
         </script>
         <?php endif; ?>
-        <script src="<?php echo esc_url($sdk_url); ?>"></script>
-        <script>
+        <script src="<?php echo esc_url($sdk_url); ?>" data-no-optimize="1" data-cfasync="false" nowprocket></script>
+        <script data-no-optimize="1" data-cfasync="false" nowprocket>
+        window._ptDebug = <?php echo $debug_mode ? 'true' : 'false'; ?> || (window.location && window.location.search.indexOf('pt_debug=1') !== -1);
         if (window.pytracking) {
             window.pytracking.init({
                 url: <?php echo wp_json_encode($collect_url); ?>,
                 writeKey: <?php echo wp_json_encode($s['write_key']); ?>,
                 dataLayer: <?php echo !empty($s['datalayer']) ? 'true' : 'false'; ?>,
+                debug: window._ptDebug,
                 autoPageView: false
             });
             var _ptPvId = window.pytracking.pageView();
-            if (<?php echo !empty($s['meta_dedupe']) ? 'true' : 'false'; ?> && typeof window.fbq === 'function' && _ptPvId) {
+            var _ptFbReady = typeof window.fbq === 'function';
+            if (<?php echo !empty($s['meta_dedupe']) ? 'true' : 'false'; ?> && _ptFbReady && _ptPvId) {
                 window.fbq('track', 'PageView', {}, { eventID: _ptPvId });
+            }
+            if (window._ptDebug && window.console) {
+                console.log('[pytracking-wc] PageView', { eventID: _ptPvId, fbqReady: _ptFbReady, pixelId: <?php echo wp_json_encode($pixel_id); ?> });
             }
         }
         </script>
@@ -304,13 +346,9 @@ class Pytracking_WooCommerce {
                     ),
                 );
             }
-        } elseif (function_exists('is_order_received_page') && is_order_received_page()) {
-            $order_id = absint(get_query_var('order-received'));
-            if (!$order_id && !empty($_GET['key'])) {
-                $order_id = wc_get_order_id_by_order_key(sanitize_text_field(wp_unslash($_GET['key'])));
-            }
-            $order = $order_id ? wc_get_order($order_id) : false;
-            if ($order && is_a($order, 'WC_Order') && !$order->has_status(array('failed', 'cancelled', 'trash'))) {
+        } else {
+            $order = $this->get_received_order();
+            if ($order) {
                 $items = array();
                 $contents = array();
                 $ids = array();
@@ -334,7 +372,7 @@ class Pytracking_WooCommerce {
                         'price'     => $unit_price,
                     );
                 }
-                $props = array(
+                $props = array_merge(array(
                     'event_id'    => 'wc-' . $order->get_id(),
                     'order_id'    => (string) $order->get_order_number(),
                     'value'       => (float) $order->get_total(),
@@ -344,20 +382,10 @@ class Pytracking_WooCommerce {
                     'contents'    => $contents,
                     'num_items'   => $num_items,
                     'items'       => $items,
-                );
-                if ($order->get_billing_email()) $props['em'] = $this->sha256_norm($order->get_billing_email());
-                if ($order->get_billing_phone()) $props['ph'] = $this->sha256_norm($order->get_billing_phone(), true);
-                if ($order->get_billing_first_name()) $props['fn'] = $this->sha256_norm($order->get_billing_first_name());
-                if ($order->get_billing_last_name()) $props['ln'] = $this->sha256_norm($order->get_billing_last_name());
-                if ($order->get_billing_country()) $props['country'] = strtolower($order->get_billing_country());
-                if ($order->get_billing_state()) $props['st'] = strtolower($order->get_billing_state());
-                if ($order->get_billing_city()) $props['ct'] = strtolower($order->get_billing_city());
-                if ($order->get_billing_postcode()) $props['zp'] = strtolower($order->get_billing_postcode());
-                if ($order->get_customer_id()) $props['external_id'] = (string) $order->get_customer_id();
+                ), $this->order_user_data($order));
 
                 $events_to_fire[] = array('name' => 'purchase', 'meta' => 'Purchase', 'props' => $props);
-            }
-        } elseif (function_exists('is_checkout') && is_checkout() && WC()->cart) {
+            } elseif (function_exists('is_checkout') && is_checkout() && WC()->cart) {
             $items = array();
             $ids = array();
             $num_items = 0;
@@ -388,14 +416,13 @@ class Pytracking_WooCommerce {
                     'items'       => $items,
                 ),
             );
+            }
         }
-        $pixel_id = !empty($s['meta_pixel_id']) ? preg_replace('/[^0-9]/', '', (string) $s['meta_pixel_id']) : '';
         ?>
-        <script>
+        <script data-no-optimize="1" data-cfasync="false" nowprocket>
         (function () {
             if (!window.pytracking) return;
             var metaDedupe = <?php echo $meta_dedupe ? 'true' : 'false'; ?>;
-            var metaPixelId = <?php echo wp_json_encode($pixel_id); ?>;
             var queued = <?php echo wp_json_encode($events_to_fire); ?>;
             queued.forEach(function (ev) {
                 if (ev.name === 'purchase' && ev.props && ev.props.event_id && window.sessionStorage) {
@@ -403,17 +430,9 @@ class Pytracking_WooCommerce {
                     if (sessionStorage.getItem(seenKey)) return;
                     sessionStorage.setItem(seenKey, '1');
                 }
-                if (ev.name === 'purchase' && metaPixelId && typeof window.fbq === 'function' && ev.props) {
-                    var adv = {};
-                    ['em', 'ph', 'fn', 'ln', 'ct', 'st', 'zp', 'country', 'external_id'].forEach(function (k) {
-                        if (ev.props[k]) adv[k] = ev.props[k];
-                    });
-                    if (Object.keys(adv).length) {
-                        window.fbq('init', metaPixelId, adv);
-                    }
-                }
                 var eid = window.pytracking.track(ev.name, ev.props);
-                if (metaDedupe && typeof window.fbq === 'function' && eid) {
+                var fbReady = typeof window.fbq === 'function';
+                if (metaDedupe && fbReady && eid) {
                     var fbProps = {};
                     if (ev.props.value !== undefined) fbProps.value = ev.props.value;
                     if (ev.props.currency) fbProps.currency = ev.props.currency;
@@ -423,6 +442,9 @@ class Pytracking_WooCommerce {
                     if (ev.props.num_items !== undefined) fbProps.num_items = ev.props.num_items;
                     if (ev.props.content_name) fbProps.content_name = ev.props.content_name;
                     window.fbq('track', ev.meta, fbProps, { eventID: eid });
+                }
+                if (window._ptDebug && window.console) {
+                    console.log('[pytracking-wc]', ev.meta, { eventID: eid, fbqFired: metaDedupe && fbReady && !!eid });
                 }
             });
 
@@ -434,8 +456,12 @@ class Pytracking_WooCommerce {
                         props.content_type = 'product';
                     }
                     var eid = window.pytracking.addToCart(props);
-                    if (metaDedupe && typeof window.fbq === 'function' && eid) {
+                    var fbReady = typeof window.fbq === 'function';
+                    if (metaDedupe && fbReady && eid) {
                         window.fbq('track', 'AddToCart', props, { eventID: eid });
+                    }
+                    if (window._ptDebug && window.console) {
+                        console.log('[pytracking-wc] AddToCart', { eventID: eid, fbqFired: metaDedupe && fbReady && !!eid });
                     }
                 });
             }
@@ -453,16 +479,7 @@ class Pytracking_WooCommerce {
         if (!$order || $order->get_meta('_pytracking_sent')) {
             return;
         }
-        $user_data = array();
-        if ($order->get_billing_email()) $user_data['em'] = $this->sha256_norm($order->get_billing_email());
-        if ($order->get_billing_phone()) $user_data['ph'] = $this->sha256_norm($order->get_billing_phone(), true);
-        if ($order->get_billing_first_name()) $user_data['fn'] = $this->sha256_norm($order->get_billing_first_name());
-        if ($order->get_billing_last_name()) $user_data['ln'] = $this->sha256_norm($order->get_billing_last_name());
-        if ($order->get_billing_country()) $user_data['country'] = strtolower($order->get_billing_country());
-        if ($order->get_billing_state()) $user_data['st'] = strtolower($order->get_billing_state());
-        if ($order->get_billing_city()) $user_data['ct'] = strtolower($order->get_billing_city());
-        if ($order->get_billing_postcode()) $user_data['zp'] = strtolower($order->get_billing_postcode());
-        if ($order->get_customer_id()) $user_data['external_id'] = (string) $order->get_customer_id();
+        $user_data = $this->order_user_data($order);
         $pt_id = $order->get_meta('_pt_id');
         $fbp   = $order->get_meta('_pt_fbp');
         $fbc   = $order->get_meta('_pt_fbc');
