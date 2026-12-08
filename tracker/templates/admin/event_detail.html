@@ -14,7 +14,8 @@
     <dl class="kv">
       <dt>Origin / Source</dt><dd>{{ event.source_origin or '—' }}</dd>
       <dt>User agent</dt><dd>{{ user_agent }}</dd>
-      <dt>Client IP hash</dt><dd><code>{{ ip_hash }}</code> <span class="hint">HMAC digest</span></dd>
+      <dt>Client IP</dt><dd><code>{{ client_ip_masked }}</code> <span class="hint">masked subnet (sent in full to Meta / GA4)</span></dd>
+      <dt>Client IP hash</dt><dd><code>{{ ip_hash }}</code> <span class="hint">one-way HMAC digest</span></dd>
       <dt>Consent state</dt><dd>{{ event.consent_state if event.consent_state is not none else '—' }}</dd>
     </dl>
   </div>

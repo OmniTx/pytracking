@@ -150,18 +150,29 @@ class TenantStore:
             ]
 
     def get_event(self, event_id, tenant_id=None):
-        sql = (
-            "SELECT id, tenant_id, event_id, name, received_at, payload_json, "
-            "       source_origin, user_agent, consent_state, client_ip_hash "
-            "FROM events WHERE id = %s"
-        )
-        args = [event_id]
-        if tenant_id is not None:
-            sql += " AND tenant_id = %s"
-            args.append(tenant_id)
+        clause = " AND tenant_id = %s" if tenant_id is not None else ""
+        args = (event_id, tenant_id) if tenant_id is not None else (event_id,)
+        row = None
+        has_extra = True
         with self.connection.cursor() as cursor:
-            cursor.execute(sql, tuple(args))
-            row = cursor.fetchone()
+            try:
+                cursor.execute(
+                    "SELECT id, tenant_id, event_id, name, received_at, payload_json, "
+                    "       source_origin, user_agent, consent_state, client_ip_hash, "
+                    "       client_ip, consent_signals "
+                    "FROM events WHERE id = %s" + clause,
+                    args,
+                )
+                row = cursor.fetchone()
+            except Exception:
+                has_extra = False
+                cursor.execute(
+                    "SELECT id, tenant_id, event_id, name, received_at, payload_json, "
+                    "       source_origin, user_agent, consent_state, client_ip_hash "
+                    "FROM events WHERE id = %s" + clause,
+                    args,
+                )
+                row = cursor.fetchone()
         if row is None:
             return None
         return {
@@ -175,6 +186,8 @@ class TenantStore:
             "user_agent": row[7],
             "consent_state": row[8],
             "client_ip_hash": row[9],
+            "client_ip": row[10] if has_extra and len(row) > 10 else None,
+            "consent_signals": _parse(row[11]) if has_extra and len(row) > 11 else {},
         }
 
     def event_names(self, tenant_id=None):

@@ -737,6 +737,7 @@ def event_detail(event_id):
         ("Email", bool(ud.get("em"))),
         ("Phone", bool(ud.get("ph"))),
         ("User Agent", bool(event.get("user_agent") or ud.get("client_user_agent"))),
+        ("Client IP", bool(event.get("client_ip") or ud.get("client_ip_address"))),
         ("fbp / fbc", bool(ud.get("fbp") or ud.get("fbc") or ud.get("fbclid"))),
         ("_pt_id", bool(ud.get("client_id"))),
         ("Geo", bool(ud.get("country") or ud.get("ct"))),
@@ -770,8 +771,8 @@ def event_detail(event_id):
         "user_agent": event.get("user_agent"),
         "source_origin": event.get("source_origin"),
         "consent_state": event.get("consent_state"),
-        "client_ip": None,
-        "consent_signals": {},
+        "client_ip": event.get("client_ip"),
+        "consent_signals": event.get("consent_signals") or {},
     }
     dest_by_id = {
         d["id"]: d for d in stores.tenants.list_destinations(event["tenant_id"])
@@ -808,6 +809,7 @@ def event_detail(event_id):
         payload=_json.dumps(safe_payload, indent=2, sort_keys=True),
         user_agent=masking.mask_user_agent(event.get("user_agent")),
         ip_hash=masking.mask_hash(event.get("client_ip_hash")),
+        client_ip_masked=masking.mask_ip(event.get("client_ip")),
         match_keys=match_keys,
         deliveries=deliveries,
         destination_previews=destination_previews,

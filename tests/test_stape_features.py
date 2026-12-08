@@ -352,6 +352,18 @@ class StapeAdminScreensTests(unittest.TestCase):
         self.assertIn("PageView", body)
         self.assertNotIn("tok-a", body)
 
+    def test_event_detail_shows_masked_client_ip_and_forwarded_field(self):
+        orig_get = self.tenants.get_event
+        ev = dict(orig_get(1, TENANT_A))
+        ev["client_ip"] = "203.0.113.42"
+        self.tenants.get_event = lambda eid, tid=None: ev if eid == 1 else orig_get(eid, tid)
+
+        body = self.client.get("/admin/events/1").get_data(as_text=True)
+        self.assertIn("203.0.113.*", body)
+        self.assertIn("client_ip_address", body)
+        self.assertIn("Client IP", body)
+        self.assertNotIn("203.0.113.42", body)
+
     def test_debug_send_live_test_event(self):
         with patch("tracker.adapters.meta.MetaAdapter.deliver",
                    return_value=(200, '{"events_received":1}', SUCCESS)):
