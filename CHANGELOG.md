@@ -9,12 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 
 ### Added
 
-- **Event detail IP visibility (`tracker/masking.py`, `tracker/admin_tenants.py`, `tracker/admin.py`, `event_detail.html`)**:
-  loaded `client_ip` in `get_event()` and added `mask_ip()` so Event Detail
-  shows a **Client IP** match pill, a masked subnet (`203.0.113.*`) under
-  **Request metadata**, and masked `client_ip_address` / `ip_override` inside
-  **What data went to what destination** (while still forwarding full IPs to
-  Meta/GA4 and keeping raw IPs private on admin screens).
+- **Full Client IP + automatic Geo enrichment (`tracker/geo.py`, `tracker/forwarder.py`, `tracker/admin.py`, `event_detail.html`)**:
+  - Added cached public IP geolocation (`tracker/geo.py`, configurable via
+    `PYTRACKING_IP_GEO=1` default) plus Apache/LiteSpeed `GEOIP_*` header
+    support in `passenger_wsgi.py`, enriching `country` / `ct` / `st` before
+    delivering to Meta/TikTok even when Cloudflare headers aren't present.
+  - Event Detail now displays the **full `Client IP`**, **Location (Geo)**
+    (city, region, country, ISP), `Client IP` + `Geo` match pills, and the
+    actual unmasked `client_ip_address` / `ip_override` forwarded to providers.
 - **GA4 ecommerce normalization & built-in GTM loader (`tracker/adapters/ga4.py`, `integrations/woocommerce/pytracking-woocommerce.php`)**:
   - Normalized `checkout` → `begin_checkout`, copied `order_id` → `transaction_id`, stripped Meta-only params (`content_ids`/`contents`/`content_type`), synthesized GA4 `items` when only Meta `contents`/`content_ids` are present, and forwarded `page_location`/`page_referrer`.
   - Added `items` to WooCommerce `view_item` and `add_to_cart` events and added an optional **GTM Container ID (`GTM-XXXXXXX`)** loader setting directly in **WooCommerce → pytracking**.

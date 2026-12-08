@@ -15,9 +15,6 @@ HASH_PREFIX = 10
 #: Payload keys whose values are shortened to a prefix.
 HASH_KEYS = ("em", "ph", "fn", "ln", "external_id", "fbp", "fbc", "client_ip_hash")
 
-#: Payload keys carrying IP addresses — masked to subnet on admin screens.
-IP_KEYS = ("client_ip_address", "ip_override", "client_ip")
-
 #: Payload keys that are dropped entirely rather than shown.
 SECRET_KEYS = (
     "access_token", "api_secret", "token", "secret", "wk", "password",
@@ -99,8 +96,6 @@ def _mask_dict(mapping):
             continue
         if key in HASH_KEYS and not isinstance(value, (dict, list)):
             result[key] = mask_hash(value)
-        elif key in IP_KEYS and not isinstance(value, (dict, list)):
-            result[key] = mask_ip(value)
         elif key in ("email", "phone") and isinstance(value, str) and len(value) == 64:
             result[key] = mask_hash(value)
         else:

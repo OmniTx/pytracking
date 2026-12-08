@@ -733,14 +733,34 @@ def event_detail(event_id):
         return redirect(url_for("admin.events"))
     raw_payload = event.get("payload") or {}
     ud = raw_payload.get("user_data") if isinstance(raw_payload.get("user_data"), dict) else {}
+    from . import geo as geo_mod
+
+    client_ip = event.get("client_ip")
+    ip_geo = geo_mod.lookup_ip_geo(client_ip) if client_ip else {}
+    enriched_ud = geo_mod.enrich_user_data_geo(ud, client_ip) if client_ip else dict(ud)
+    preview_payload = dict(raw_payload)
+    if enriched_ud:
+        preview_payload["user_data"] = enriched_ud
+
+    geo_parts = []
+    city_lbl = ip_geo.get("city") or (ud.get("ct") or "").title()
+    region_lbl = ip_geo.get("region") or (ud.get("st") or "").title()
+    country_lbl = ip_geo.get("country_name") or (ip_geo.get("country") or ud.get("country") or "").upper()
+    for part in (city_lbl, region_lbl, country_lbl):
+        if part and part not in geo_parts:
+            geo_parts.append(part)
+    geo_summary = ", ".join(geo_parts)
+    if ip_geo.get("isp"):
+        geo_summary = "{0} · {1}".format(geo_summary, ip_geo["isp"]) if geo_summary else ip_geo["isp"]
+
     match_keys = [
         ("Email", bool(ud.get("em"))),
         ("Phone", bool(ud.get("ph"))),
         ("User Agent", bool(event.get("user_agent") or ud.get("client_user_agent"))),
-        ("Client IP", bool(event.get("client_ip") or ud.get("client_ip_address"))),
+        ("Client IP", bool(client_ip or ud.get("client_ip_address"))),
         ("fbp / fbc", bool(ud.get("fbp") or ud.get("fbc") or ud.get("fbclid"))),
         ("_pt_id", bool(ud.get("client_id"))),
-        ("Geo", bool(ud.get("country") or ud.get("ct"))),
+        ("Geo", bool(enriched_ud.get("country") or enriched_ud.get("ct"))),
     ]
     safe_payload = masking.mask_payload(raw_payload)
     import json as _json
@@ -767,11 +787,11 @@ def event_detail(event_id):
         "name": event["name"],
         "received_at": event.get("received_at"),
         "received_at_unix": tz.to_unix(event.get("received_at")),
-        "payload": raw_payload,
+        "payload": preview_payload,
         "user_agent": event.get("user_agent"),
         "source_origin": event.get("source_origin"),
         "consent_state": event.get("consent_state"),
-        "client_ip": event.get("client_ip"),
+        "client_ip": client_ip,
         "consent_signals": event.get("consent_signals") or {},
     }
     dest_by_id = {
@@ -809,7 +829,8 @@ def event_detail(event_id):
         payload=_json.dumps(safe_payload, indent=2, sort_keys=True),
         user_agent=masking.mask_user_agent(event.get("user_agent")),
         ip_hash=masking.mask_hash(event.get("client_ip_hash")),
-        client_ip_masked=masking.mask_ip(event.get("client_ip")),
+        client_ip_full=client_ip,
+        geo_summary=geo_summary,
         match_keys=match_keys,
         deliveries=deliveries,
         destination_previews=destination_previews,

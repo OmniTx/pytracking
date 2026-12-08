@@ -12,6 +12,7 @@ import os
 import re
 import threading
 
+from . import geo  # noqa: E402
 from .adapters import get_adapter
 from .adapters.base import RETRY, SUCCESS, SUPPRESSED
 from .store import MySQLStore
@@ -160,10 +161,14 @@ class Forwarder:
 
         mapped_name = _mapped_event_name(
             event.get("name"), dest_config.get("event_map"))
-        deliver_event = event
-        if mapped_name != event.get("name"):
-            deliver_event = dict(event)
-            deliver_event["name"] = mapped_name
+        deliver_event = dict(event)
+        deliver_event["name"] = mapped_name
+        if event.get("client_ip"):
+            payload = dict(event.get("payload") or {})
+            payload["user_data"] = geo.enrich_user_data_geo(
+                payload.get("user_data"), event["client_ip"]
+            )
+            deliver_event["payload"] = payload
 
         try:
             adapter_class = self.adapter_getter(destination["type"])

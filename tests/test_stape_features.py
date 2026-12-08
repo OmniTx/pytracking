@@ -352,17 +352,32 @@ class StapeAdminScreensTests(unittest.TestCase):
         self.assertIn("PageView", body)
         self.assertNotIn("tok-a", body)
 
-    def test_event_detail_shows_masked_client_ip_and_forwarded_field(self):
+    def test_event_detail_shows_full_client_ip_and_geo_enrichment(self):
+        from tracker import geo
+
         orig_get = self.tenants.get_event
         ev = dict(orig_get(1, TENANT_A))
         ev["client_ip"] = "203.0.113.42"
         self.tenants.get_event = lambda eid, tid=None: ev if eid == 1 else orig_get(eid, tid)
 
-        body = self.client.get("/admin/events/1").get_data(as_text=True)
-        self.assertIn("203.0.113.*", body)
+        mocked_geo = {
+            "country": "bd",
+            "country_name": "Bangladesh",
+            "region": "Dhaka",
+            "city": "Dhaka",
+            "isp": "ExampleISP",
+        }
+        with patch.object(geo, "lookup_ip_geo", return_value=mocked_geo):
+            body = self.client.get("/admin/events/1").get_data(as_text=True)
+        self.assertIn("203.0.113.42", body)
         self.assertIn("client_ip_address", body)
         self.assertIn("Client IP", body)
-        self.assertNotIn("203.0.113.42", body)
+        self.assertIn("Dhaka, Bangladesh", body)
+        self.assertIn("ExampleISP", body)
+
+        # Ensure private/RFC5737 test IPs never trigger external geo requests
+        self.assertFalse(geo.is_public_ip("203.0.113.42"))
+        self.assertTrue(geo.is_public_ip("8.8.8.8"))
 
     def test_debug_send_live_test_event(self):
         with patch("tracker.adapters.meta.MetaAdapter.deliver",

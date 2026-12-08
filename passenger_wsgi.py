@@ -157,16 +157,31 @@ def _schedule_instant_flush(connection=None):
     return trigger_instant_flush(_open_fresh_db, debug_logger=_on_err)
 
 
-def _enrich_geo_from_headers(payload, headers):
-    """Populate geo fields in ``user_data`` from proxy headers when absent."""
+def _enrich_geo_from_headers(payload, headers, environ=None):
+    """Populate geo fields in ``user_data`` from proxy/server headers when absent."""
+    env = environ or {}
     country = (
         headers.get("CF-IPCountry")
+        or headers.get("CloudFront-Viewer-Country")
         or headers.get("X-Vercel-IP-Country")
         or headers.get("X-Country-Code")
+        or env.get("GEOIP_COUNTRY_CODE")
         or ""
     ).strip().lower()
-    city = (headers.get("CF-IPCity") or "").strip().lower()
-    region = (headers.get("CF-Region") or "").strip().lower()
+    city = (
+        headers.get("CF-IPCity")
+        or headers.get("X-Vercel-IP-City")
+        or env.get("GEOIP_CITY")
+        or ""
+    ).strip().lower()
+    region = (
+        headers.get("CF-Region")
+        or headers.get("CF-Region-Code")
+        or headers.get("X-Vercel-IP-Country-Region")
+        or env.get("GEOIP_REGION_NAME")
+        or env.get("GEOIP_REGION")
+        or ""
+    ).strip().lower()
     if not (country or city or region):
         return
     user_data = payload.get("user_data")
@@ -574,7 +589,7 @@ def receive_event():
         # Persist the payload with the write key removed: the key is a secret
         # and must not be stored in every event row.
         stored_payload = {k: v for k, v in body.items() if k != "wk"}
-        _enrich_geo_from_headers(stored_payload, request.headers)
+        _enrich_geo_from_headers(stored_payload, request.headers, request.environ)
         payload_json = json.dumps(stored_payload, separators=(",", ":"))
 
         consent_state = body.get("consent_state")
