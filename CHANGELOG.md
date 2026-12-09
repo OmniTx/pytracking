@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 
 ### Added
 
+- **WooCommerce Order Attribution & Insights metabox (`integrations/woocommerce/pytracking-woocommerce.php`)**:
+  - Added client + server first/last-touch attribution capture (`_pt_attr`
+    cookie, compatible with LiteSpeed full-page cache) classifying Paid Ads
+    (`fbclid`, `gclid`, `ttclid`, `msclkid`, UTM mediums), AI Assistants & AI
+    Search (`chatgpt.com`, `perplexity.ai`, `claude.ai`, `gemini.google.com`,
+    `copilot.microsoft.com`, `grok.com`, `deepseek.com`, `meta.ai`, etc.),
+    Organic Search/Social, Messaging (WhatsApp/Telegram), Email, Referral, and
+    Direct traffic.
+  - Added **pytracking Attribution & Insights** metabox inside WooCommerce Edit
+    Order (HPOS & legacy), plus a **Source** column in the Orders list, showing
+    landing page, referrer, UTMs, click IDs, pages viewed, device/OS/browser,
+    IP, match keys, and an **Inspect in pytracking** link.
 - **Full Client IP + automatic Geo enrichment (`tracker/geo.py`, `tracker/forwarder.py`, `tracker/admin.py`, `event_detail.html`)**:
   - Added cached public IP geolocation (`tracker/geo.py`, configurable via
     `PYTRACKING_IP_GEO=1` default) plus Apache/LiteSpeed `GEOIP_*` header

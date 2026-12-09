@@ -345,6 +345,9 @@ class StapeAdminScreensTests(unittest.TestCase):
         self.assertIn(b"data-no-optimize", resp.data)
         self.assertIn(b"wcf-key", resp.data)
         self.assertIn(b"gtm_id", resp.data)
+        self.assertIn(b"pytracking_order_insights", resp.data)
+        self.assertIn(b"chatgpt.com", resp.data)
+        self.assertIn(b"_pt_attr", resp.data)
 
     def test_event_detail_shows_per_destination_mapped_payload(self):
         body = self.client.get("/admin/events/1").get_data(as_text=True)

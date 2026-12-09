@@ -25,6 +25,11 @@ class Pytracking_WooCommerce {
         add_action('woocommerce_payment_complete', array($this, 'send_server_purchase'), 20);
         add_action('woocommerce_order_status_processing', array($this, 'send_server_purchase'), 20);
         add_action('woocommerce_order_status_completed', array($this, 'send_server_purchase'), 20);
+        add_action('add_meta_boxes', array($this, 'register_order_metabox'));
+        add_filter('manage_woocommerce_page_wc-orders_columns', array($this, 'add_orders_source_column'));
+        add_action('manage_woocommerce_page_wc-orders_custom_column', array($this, 'render_orders_source_column_hpos'), 20, 2);
+        add_filter('manage_edit-shop_order_columns', array($this, 'add_orders_source_column'));
+        add_action('manage_shop_order_posts_custom_column', array($this, 'render_orders_source_column_legacy'), 20, 2);
     }
 
     public function capture_add_to_cart($cart_item_key, $product_id, $quantity, $variation_id, $variation, $cart_item_data) {
@@ -61,6 +66,147 @@ class Pytracking_WooCommerce {
         WC()->session->set('_pytracking_atc_queue', $queued);
     }
 
+    private function classify_traffic_source($touch) {
+        $utm_source = strtolower(trim((string) (isset($touch['utm_source']) ? $touch['utm_source'] : '')));
+        $utm_medium = strtolower(trim((string) (isset($touch['utm_medium']) ? $touch['utm_medium'] : '')));
+        $ref        = trim((string) (isset($touch['referrer']) ? $touch['referrer'] : ''));
+        $host       = $ref ? strtolower((string) wp_parse_url($ref, PHP_URL_HOST)) : '';
+        $host       = preg_replace('/^www\./', '', $host);
+        $path       = $ref ? strtolower((string) wp_parse_url($ref, PHP_URL_PATH)) : '';
+
+        $ai_map = array(
+            'chatgpt.com'           => 'AI Assistant · ChatGPT',
+            'chat.openai.com'       => 'AI Assistant · ChatGPT',
+            'openai.com'            => 'AI Assistant · ChatGPT',
+            'perplexity.ai'         => 'AI Search · Perplexity',
+            'labs.perplexity.ai'    => 'AI Search · Perplexity',
+            'claude.ai'             => 'AI Assistant · Claude',
+            'gemini.google.com'     => 'AI Assistant · Google Gemini',
+            'bard.google.com'       => 'AI Assistant · Google Gemini',
+            'copilot.microsoft.com' => 'AI Assistant · Microsoft Copilot',
+            'grok.com'              => 'AI Assistant · Grok',
+            'x.ai'                  => 'AI Assistant · Grok',
+            'deepseek.com'          => 'AI Assistant · DeepSeek',
+            'chat.deepseek.com'     => 'AI Assistant · DeepSeek',
+            'poe.com'               => 'AI Assistant · Poe',
+            'you.com'               => 'AI Search · You.com',
+            'phind.com'             => 'AI Search · Phind',
+            'meta.ai'               => 'AI Assistant · Meta AI',
+            'mistral.ai'            => 'AI Assistant · Mistral',
+        );
+
+        foreach (array($host, $utm_source) as $cand) {
+            if (!$cand) continue;
+            if (isset($ai_map[$cand])) {
+                return $ai_map[$cand];
+            }
+            foreach ($ai_map as $domain => $label) {
+                if ($cand === $domain || substr($cand, -strlen('.' . $domain)) === '.' . $domain) {
+                    return $label;
+                }
+            }
+        }
+        if ($host === 'bing.com' && strpos($path, '/chat') === 0) {
+            return 'AI Assistant · Microsoft Copilot';
+        }
+
+        $is_paid_medium = in_array($utm_medium, array('cpc', 'ppc', 'paid', 'paid_social', 'paidsocial', 'ads', 'display', 'cpm'), true);
+        if (!empty($touch['fbclid'])) {
+            return 'Paid Social · Meta Ads';
+        }
+        if (!empty($touch['gclid']) || !empty($touch['gbraid']) || !empty($touch['wbraid'])) {
+            return 'Paid Search · Google Ads';
+        }
+        if (!empty($touch['ttclid'])) {
+            return 'Paid Social · TikTok Ads';
+        }
+        if (!empty($touch['msclkid'])) {
+            return 'Paid Search · Bing Ads';
+        }
+        if ($is_paid_medium || in_array($utm_source, array('fb_ads', 'meta_ads', 'google_ads', 'tiktok_ads'), true)) {
+            if (in_array($utm_source, array('fb', 'ig', 'facebook', 'instagram', 'meta', 'fb_ads', 'meta_ads'), true)) {
+                return 'Paid Social · Meta Ads';
+            }
+            if (in_array($utm_source, array('google', 'google_ads', 'adwords'), true)) {
+                return 'Paid Search · Google Ads';
+            }
+            if (in_array($utm_source, array('tiktok', 'tiktok_ads'), true)) {
+                return 'Paid Social · TikTok Ads';
+            }
+            return 'Paid Ads' . ($utm_source ? ' · ' . $utm_source : '');
+        }
+        if (!empty($touch['srsltid'])) {
+            return 'Organic Shopping · Google';
+        }
+
+        if (in_array($utm_medium, array('email', 'newsletter'), true) || in_array($host, array('mail.google.com', 'outlook.live.com', 'mail.yahoo.com'), true)) {
+            return 'Email';
+        }
+
+        if ($host) {
+            if (preg_match('/(^|\.)google\./', $host)) return 'Organic Search · Google';
+            if ($host === 'bing.com' || substr($host, -9) === '.bing.com') return 'Organic Search · Bing';
+            if ($host === 'duckduckgo.com') return 'Organic Search · DuckDuckGo';
+            if (preg_match('/(^|\.)yahoo\./', $host)) return 'Organic Search · Yahoo';
+            if ($host === 'search.brave.com') return 'Organic Search · Brave';
+            if (preg_match('/(^|\.)yandex\./', $host)) return 'Organic Search · Yandex';
+            if ($host === 'baidu.com') return 'Organic Search · Baidu';
+
+            if (preg_match('/(^|\.)(facebook\.com|fb\.com|instagram\.com|threads\.net)$/', $host)) return 'Organic Social · Meta';
+            if (preg_match('/(^|\.)(youtube\.com|youtu\.be)$/', $host)) return 'Organic Social · YouTube';
+            if (preg_match('/(^|\.)tiktok\.com$/', $host)) return 'Organic Social · TikTok';
+            if (in_array($host, array('t.co', 'x.com', 'twitter.com'), true)) return 'Organic Social · X';
+            if (preg_match('/(^|\.)linkedin\.com$/', $host)) return 'Organic Social · LinkedIn';
+            if (preg_match('/(^|\.)pinterest\./', $host)) return 'Organic Social · Pinterest';
+            if (preg_match('/(^|\.)reddit\.com$/', $host)) return 'Organic Social · Reddit';
+            if (in_array($host, array('wa.me', 'whatsapp.com', 'l.whatsapp.com', 'web.whatsapp.com', 't.me'), true)) {
+                return 'Messaging · ' . (strpos($host, 't.me') !== false ? 'Telegram' : 'WhatsApp');
+            }
+            return 'Referral · ' . $host;
+        }
+
+        if ($utm_source) {
+            return 'Campaign · ' . $utm_source . ($utm_medium ? ' / ' . $utm_medium : '');
+        }
+        return 'Direct';
+    }
+
+    private function sanitize_touch($raw) {
+        if (!is_array($raw)) {
+            return array();
+        }
+        $clean = array();
+        foreach (array('landing', 'referrer', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'gclid', 'ttclid', 'msclkid', 'gbraid', 'wbraid', 'srsltid') as $key) {
+            if (!empty($raw[$key])) {
+                $clean[$key] = substr(sanitize_text_field((string) $raw[$key]), 0, 500);
+            }
+        }
+        $clean['channel'] = $this->classify_traffic_source($clean);
+        return $clean;
+    }
+
+    private function summarize_device($ua) {
+        $ua = (string) $ua;
+        if ($ua === '') {
+            return '';
+        }
+        $type = preg_match('/ipad|tablet/i', $ua) ? 'Tablet' : (preg_match('/mobi|android|iphone|ipod/i', $ua) ? 'Mobile' : 'Desktop');
+        $os = 'Other OS';
+        if (preg_match('/iphone|ipad|ipod/i', $ua)) $os = 'iOS';
+        elseif (preg_match('/android/i', $ua)) $os = 'Android';
+        elseif (preg_match('/windows/i', $ua)) $os = 'Windows';
+        elseif (preg_match('/mac os x|macintosh/i', $ua)) $os = 'macOS';
+        elseif (preg_match('/linux/i', $ua)) $os = 'Linux';
+
+        $browser = 'Browser';
+        if (preg_match('/edg\//i', $ua)) $browser = 'Edge';
+        elseif (preg_match('/opr\/|opera/i', $ua)) $browser = 'Opera';
+        elseif (preg_match('/chrome|crios/i', $ua)) $browser = 'Chrome';
+        elseif (preg_match('/firefox|fxios/i', $ua)) $browser = 'Firefox';
+        elseif (preg_match('/safari/i', $ua)) $browser = 'Safari';
+        return $type . ' · ' . $os . ' · ' . $browser;
+    }
+
     public function save_order_attribution_meta($order, $data = array()) {
         if (!$order || !is_a($order, 'WC_Order')) {
             return;
@@ -74,14 +220,222 @@ class Pytracking_WooCommerce {
         if (!empty($_COOKIE['_fbc'])) {
             $order->update_meta_data('_pt_fbc', sanitize_text_field(wp_unslash($_COOKIE['_fbc'])));
         }
+        $ua = '';
         if (!empty($_SERVER['HTTP_USER_AGENT'])) {
-            $order->update_meta_data('_pt_ua', substr(sanitize_text_field(wp_unslash($_SERVER['HTTP_USER_AGENT'])), 0, 255));
+            $ua = substr(sanitize_text_field(wp_unslash($_SERVER['HTTP_USER_AGENT'])), 0, 255);
+            $order->update_meta_data('_pt_ua', $ua);
+            $order->update_meta_data('_pt_device', $this->summarize_device($ua));
         }
         if (class_exists('WC_Geolocation')) {
             $ip = WC_Geolocation::get_ip_address();
             if ($ip) {
                 $order->update_meta_data('_pt_ip', sanitize_text_field($ip));
             }
+        }
+
+        $attr = array();
+        if (!empty($_COOKIE['_pt_attr'])) {
+            $raw_cookie = wp_unslash($_COOKIE['_pt_attr']);
+            $decoded = json_decode($raw_cookie, true);
+            if (!is_array($decoded)) {
+                $decoded = json_decode(urldecode($raw_cookie), true);
+            }
+            if (is_array($decoded)) {
+                $first = $this->sanitize_touch(isset($decoded['first']) ? $decoded['first'] : array());
+                $last  = $this->sanitize_touch(isset($decoded['last']) ? $decoded['last'] : array());
+                $pages = array();
+                if (!empty($decoded['pages']) && is_array($decoded['pages'])) {
+                    foreach (array_slice($decoded['pages'], -8) as $pg) {
+                        if (is_string($pg) && $pg !== '') {
+                            $pages[] = substr(sanitize_text_field($pg), 0, 200);
+                        }
+                    }
+                }
+                $attr = array(
+                    'first' => $first,
+                    'last'  => $last,
+                    'pv'    => isset($decoded['pv']) ? max(1, (int) $decoded['pv']) : count($pages),
+                    'pages' => $pages,
+                );
+            }
+        }
+        if (empty($attr)) {
+            $fallback = $this->sanitize_touch(array(
+                'referrer' => !empty($_SERVER['HTTP_REFERER']) ? wp_unslash($_SERVER['HTTP_REFERER']) : '',
+            ));
+            $attr = array('first' => $fallback, 'last' => $fallback, 'pv' => 1, 'pages' => array());
+        }
+
+        $primary = (!empty($attr['last']['channel']) && $attr['last']['channel'] !== 'Direct')
+            ? $attr['last']
+            : $attr['first'];
+        $order->update_meta_data('_pt_attr', wp_json_encode($attr));
+        $order->update_meta_data('_pt_channel', !empty($primary['channel']) ? $primary['channel'] : 'Direct');
+        if (!empty($attr['first']['channel'])) $order->update_meta_data('_pt_first_channel', $attr['first']['channel']);
+        if (!empty($primary['landing'])) $order->update_meta_data('_pt_landing', $primary['landing']);
+        if (!empty($primary['referrer'])) $order->update_meta_data('_pt_referrer', $primary['referrer']);
+        if (!empty($primary['utm_source'])) $order->update_meta_data('_pt_utm_source', $primary['utm_source']);
+        if (!empty($primary['utm_medium'])) $order->update_meta_data('_pt_utm_medium', $primary['utm_medium']);
+        if (!empty($primary['utm_campaign'])) $order->update_meta_data('_pt_utm_campaign', $primary['utm_campaign']);
+        if (!empty($primary['utm_content'])) $order->update_meta_data('_pt_utm_content', $primary['utm_content']);
+        if (!empty($primary['utm_term'])) $order->update_meta_data('_pt_utm_term', $primary['utm_term']);
+        if (!empty($primary['fbclid'])) $order->update_meta_data('_pt_fbclid', $primary['fbclid']);
+        if (!empty($primary['gclid'])) $order->update_meta_data('_pt_gclid', $primary['gclid']);
+        if (!empty($primary['ttclid'])) $order->update_meta_data('_pt_ttclid', $primary['ttclid']);
+        if (!empty($attr['pv'])) $order->update_meta_data('_pt_pv_count', (int) $attr['pv']);
+    }
+
+    public function register_order_metabox() {
+        $screens = array('shop_order');
+        if (function_exists('wc_get_page_screen_id')) {
+            $hpos_screen = wc_get_page_screen_id('shop-order');
+            if ($hpos_screen && !in_array($hpos_screen, $screens, true)) {
+                $screens[] = $hpos_screen;
+            }
+        }
+        foreach ($screens as $screen) {
+            add_meta_box(
+                'pytracking_order_insights',
+                'pytracking Attribution & Insights',
+                array($this, 'render_order_metabox'),
+                $screen,
+                'side',
+                'default'
+            );
+        }
+    }
+
+    public function render_order_metabox($post_or_order) {
+        $order = is_a($post_or_order, 'WC_Order') ? $post_or_order : wc_get_order($post_or_order->ID);
+        if (!$order) {
+            echo '<p>Order attribution unavailable.</p>';
+            return;
+        }
+        $attr_json = $order->get_meta('_pt_attr');
+        $attr = $attr_json ? json_decode($attr_json, true) : array();
+        $channel = $order->get_meta('_pt_channel') ?: 'Direct';
+        $first_ch = $order->get_meta('_pt_first_channel');
+        $landing = $order->get_meta('_pt_landing');
+        $ref = $order->get_meta('_pt_referrer');
+        $utm_src = $order->get_meta('_pt_utm_source');
+        $utm_med = $order->get_meta('_pt_utm_medium');
+        $utm_cmp = $order->get_meta('_pt_utm_campaign');
+        $utm_cnt = $order->get_meta('_pt_utm_content');
+        $utm_trm = $order->get_meta('_pt_utm_term');
+        $fbclid = $order->get_meta('_pt_fbclid');
+        $gclid = $order->get_meta('_pt_gclid');
+        $ttclid = $order->get_meta('_pt_ttclid');
+        $pv = $order->get_meta('_pt_pv_count');
+        $device = $order->get_meta('_pt_device') ?: $this->summarize_device($order->get_meta('_pt_ua'));
+        $ip = $order->get_meta('_pt_ip');
+        $pt_id = $order->get_meta('_pt_id');
+        $fbp = $order->get_meta('_pt_fbp');
+        $fbc = $order->get_meta('_pt_fbc');
+        $sent = (bool) $order->get_meta('_pytracking_sent');
+        $pages = (!empty($attr['pages']) && is_array($attr['pages'])) ? $attr['pages'] : array();
+        $s = self::settings();
+        $event_id = 'wc-' . $order->get_id();
+        $inspect_url = !empty($s['server_url'])
+            ? $s['server_url'] . '/admin/events?q=' . rawurlencode($event_id)
+            : '';
+        ?>
+        <style>
+        .pt-box-row{margin:0 0 8px;padding-bottom:8px;border-bottom:1px solid #ececec;font-size:12px;line-height:1.45}
+        .pt-box-row:last-child{border-bottom:0;margin-bottom:0;padding-bottom:0}
+        .pt-box-lbl{display:block;font-weight:600;color:#50575e;font-size:11px;text-transform:uppercase;letter-spacing:.03em;margin-bottom:2px}
+        .pt-badge{display:inline-block;padding:2px 8px;border-radius:3px;font-weight:600;font-size:12px;background:#edf5ff;color:#0043ce}
+        .pt-badge.ok{background:#defbe6;color:#0e6027}
+        .pt-code{word-break:break-all;font-family:monospace;font-size:11px;background:#f6f7f7;padding:1px 4px;border-radius:2px}
+        </style>
+        <div class="pt-box-row">
+          <span class="pt-box-lbl">Traffic Source / Channel</span>
+          <span class="pt-badge"><?php echo esc_html($channel); ?></span>
+          <?php if ($first_ch && $first_ch !== $channel) : ?>
+            <div style="margin-top:4px;color:#646970">First touch: <strong><?php echo esc_html($first_ch); ?></strong></div>
+          <?php endif; ?>
+        </div>
+        <?php if ($landing || $ref) : ?>
+        <div class="pt-box-row">
+          <?php if ($landing) : ?>
+            <span class="pt-box-lbl">Landing Page</span>
+            <code class="pt-code"><?php echo esc_html($landing); ?></code>
+          <?php endif; ?>
+          <?php if ($ref) : ?>
+            <span class="pt-box-lbl" style="margin-top:6px">Referrer URL</span>
+            <code class="pt-code"><?php echo esc_html($ref); ?></code>
+          <?php endif; ?>
+        </div>
+        <?php endif; ?>
+        <?php if ($utm_src || $utm_med || $utm_cmp || $utm_cnt || $utm_trm) : ?>
+        <div class="pt-box-row">
+          <span class="pt-box-lbl">UTM Parameters</span>
+          <?php if ($utm_src) : ?><div>Source: <code><?php echo esc_html($utm_src); ?></code></div><?php endif; ?>
+          <?php if ($utm_med) : ?><div>Medium: <code><?php echo esc_html($utm_med); ?></code></div><?php endif; ?>
+          <?php if ($utm_cmp) : ?><div>Campaign: <code><?php echo esc_html($utm_cmp); ?></code></div><?php endif; ?>
+          <?php if ($utm_cnt) : ?><div>Content: <code><?php echo esc_html($utm_cnt); ?></code></div><?php endif; ?>
+          <?php if ($utm_trm) : ?><div>Term: <code><?php echo esc_html($utm_trm); ?></code></div><?php endif; ?>
+        </div>
+        <?php endif; ?>
+        <?php if ($fbclid || $gclid || $ttclid) : ?>
+        <div class="pt-box-row">
+          <span class="pt-box-lbl">Ad Click IDs</span>
+          <?php if ($fbclid) : ?><div>fbclid: <code class="pt-code"><?php echo esc_html(substr($fbclid, 0, 28)); ?>…</code></div><?php endif; ?>
+          <?php if ($gclid) : ?><div>gclid: <code class="pt-code"><?php echo esc_html(substr($gclid, 0, 28)); ?>…</code></div><?php endif; ?>
+          <?php if ($ttclid) : ?><div>ttclid: <code class="pt-code"><?php echo esc_html(substr($ttclid, 0, 28)); ?>…</code></div><?php endif; ?>
+        </div>
+        <?php endif; ?>
+        <div class="pt-box-row">
+          <span class="pt-box-lbl">Journey &amp; Device</span>
+          <?php if ($pv) : ?><div>Pages viewed: <strong><?php echo esc_html((string) $pv); ?></strong></div><?php endif; ?>
+          <?php if ($device) : ?><div>Device: <?php echo esc_html($device); ?></div><?php endif; ?>
+          <?php if ($ip) : ?><div>IP: <code class="pt-code"><?php echo esc_html($ip); ?></code></div><?php endif; ?>
+          <?php if (!empty($pages)) : ?>
+            <div style="margin-top:4px;color:#646970">Pages: <?php echo esc_html(implode(' → ', $pages)); ?></div>
+          <?php endif; ?>
+        </div>
+        <div class="pt-box-row">
+          <span class="pt-box-lbl">Match Keys &amp; Server Sync</span>
+          <div>Event ID: <code class="pt-code"><?php echo esc_html($event_id); ?></code></div>
+          <div>Server hook: <span class="pt-badge <?php echo $sent ? 'ok' : ''; ?>"><?php echo $sent ? 'Sent' : 'Browser / Thank You'; ?></span></div>
+          <div>_pt_id: <code class="pt-code"><?php echo esc_html($pt_id ?: '—'); ?></code></div>
+          <div>_fbp: <code class="pt-code"><?php echo esc_html($fbp ?: '—'); ?></code></div>
+          <?php if ($fbc) : ?><div>_fbc: <code class="pt-code"><?php echo esc_html($fbc); ?></code></div><?php endif; ?>
+          <?php if ($inspect_url) : ?>
+            <p style="margin:8px 0 0"><a class="button button-secondary button-small" href="<?php echo esc_url($inspect_url); ?>" target="_blank" rel="noopener">Inspect in pytracking →</a></p>
+          <?php endif; ?>
+        </div>
+        <?php
+    }
+
+    public function add_orders_source_column($columns) {
+        $out = array();
+        foreach ($columns as $key => $label) {
+            $out[$key] = $label;
+            if ($key === 'order_status') {
+                $out['pt_source'] = 'Source';
+            }
+        }
+        if (!isset($out['pt_source'])) {
+            $out['pt_source'] = 'Source';
+        }
+        return $out;
+    }
+
+    public function render_orders_source_column_hpos($column, $order) {
+        if ($column !== 'pt_source' || !$order || !is_a($order, 'WC_Order')) {
+            return;
+        }
+        $ch = $order->get_meta('_pt_channel');
+        echo $ch ? '<span>' . esc_html($ch) . '</span>' : '<span style="color:#8c8f94">—</span>';
+    }
+
+    public function render_orders_source_column_legacy($column, $post_id) {
+        if ($column !== 'pt_source') {
+            return;
+        }
+        $order = wc_get_order($post_id);
+        if ($order) {
+            $this->render_orders_source_column_hpos($column, $order);
         }
     }
 
@@ -299,6 +653,40 @@ class Pytracking_WooCommerce {
         <?php endif; ?>
         <script src="<?php echo esc_url($sdk_url); ?>" data-no-optimize="1" data-cfasync="false" nowprocket></script>
         <script data-no-optimize="1" data-cfasync="false" nowprocket>
+        (function () {
+            try {
+                var m = document.cookie.match(/(?:^|; )_pt_attr=([^;]*)/);
+                var attr = m ? JSON.parse(decodeURIComponent(m[1])) : {};
+                if (!attr || typeof attr !== 'object') attr = {};
+                var q = new URLSearchParams(window.location.search || '');
+                var touch = { landing: (window.location.pathname || '/') + (window.location.search || '').slice(0, 200) };
+                ['utm_source','utm_medium','utm_campaign','utm_content','utm_term','fbclid','gclid','ttclid','msclkid','gbraid','wbraid','srsltid'].forEach(function (k) {
+                    var v = q.get(k);
+                    if (v) touch[k] = v.slice(0, 200);
+                });
+                var ref = document.referrer || '';
+                if (ref) {
+                    try {
+                        var refHost = new URL(ref).hostname.replace(/^www\./, '');
+                        var curHost = (window.location.hostname || '').replace(/^www\./, '');
+                        if (refHost && refHost !== curHost) touch.referrer = ref.slice(0, 300);
+                    } catch (e) {}
+                }
+                var hasSignal = !!(touch.referrer || touch.utm_source || touch.utm_medium || touch.utm_campaign || touch.fbclid || touch.gclid || touch.ttclid || touch.msclkid || touch.gbraid || touch.wbraid || touch.srsltid);
+                if (!attr.first) attr.first = touch;
+                if (!attr.last || hasSignal) attr.last = touch;
+                attr.pv = (parseInt(attr.pv || 0, 10) || 0) + 1;
+                var pages = Array.isArray(attr.pages) ? attr.pages : [];
+                var curPath = (window.location.pathname || '/').slice(0, 120);
+                if (!pages.length || pages[pages.length - 1] !== curPath) {
+                    pages.push(curPath);
+                    if (pages.length > 5) pages = pages.slice(pages.length - 5);
+                }
+                attr.pages = pages;
+                var secureFlag = window.location.protocol === 'https:' ? '; Secure' : '';
+                document.cookie = '_pt_attr=' + encodeURIComponent(JSON.stringify(attr)) + '; path=/; max-age=2592000; SameSite=Lax' + secureFlag;
+            } catch (e) {}
+        })();
         window._ptDebug = <?php echo $debug_mode ? 'true' : 'false'; ?> || (window.location && window.location.search.indexOf('pt_debug=1') !== -1);
         if (window.pytracking) {
             window.pytracking.init({
