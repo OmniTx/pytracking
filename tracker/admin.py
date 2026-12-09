@@ -17,7 +17,7 @@ import functools
 import os
 
 import pymysql
-from flask import (Blueprint, current_app, flash, g, redirect, render_template,
+from flask import (Blueprint, flash, g, redirect, render_template,
                    request, session, url_for)
 
 from . import auth, crypto, masking, tz

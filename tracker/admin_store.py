@@ -6,8 +6,6 @@ passes ``tenant_id=None``. Keeping that rule in one place is what stops a
 screen from quietly leaking another tenant's rows.
 """
 
-import json
-
 
 class AdminStore:
     def __init__(self, connection):

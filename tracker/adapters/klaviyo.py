@@ -18,11 +18,8 @@ import json
 
 from .base import (
     DEAD,
-    RETRY,
     SUCCESS,
     Adapter,
-    client_ip,
-    client_user_agent,
     consent_denied,
     custom_data,
     event_time,

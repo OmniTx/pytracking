@@ -7,9 +7,10 @@ Also runs cleanly on any standard Linux, macOS, or Windows Python server.
 
 Captures first-party browser and server-to-server events and forwards them to
 Meta Conversions API, GA4 Measurement Protocol, TikTok Events API, Klaviyo,
-Pinterest, Snapchat, LinkedIn, and Google Ads with per-tenant write keys,
-origin allowlists, browser-side PII hashing, Consent Mode v2 gating, and a
-durable retry queue.
+Pinterest, Snapchat, LinkedIn, Google Ads, and custom HTTP/sGTM Server
+Templates (`server_template`) with per-tenant write keys, origin allowlists,
+browser-side PII hashing, Consent Mode v2 gating, automatic IP geolocation,
+and a durable retry queue plus built-in WooCommerce + GTM integration.
 
 ## cPanel (Python + Flask + Passenger) setup
 
@@ -130,6 +131,9 @@ CONTRIBUTING.md         How to contribute
 | `PYTRACKING_IP_SALT` | Yes | HMAC salt for client-IP hashing |
 | `PYTRACKING_SESSION_SECRET` | Yes | Signs admin session cookies (32+ chars) |
 | `PYTRACKING_SECRET_KEY` | Yes | Fernet key encrypting destination credentials at rest |
+| `PYTRACKING_TIMEZONE` | No | Display & DB timezone offset or IANA zone (default `+06:00`) |
+| `PYTRACKING_INSTANT_FORWARD` | No | Instant post-ingest delivery (`1`/`inline` default, `async`, or `0`) |
+| `PYTRACKING_IP_GEO` | No | Automatic IP geolocation lookup (`1` default, `0` to disable) |
 | `PYTRACKING_RETENTION_DAYS` | No | Days of history kept by `purge.py` (default `90`) |
 | `PYTRACKING_COOKIE_DOMAIN` | No | Override cookie domain for multi-part TLDs (e.g. `.example.co.uk`) |
 | `PYTRACKING_SDK_PATH` | No | Custom URL path alias for the browser SDK (default `/m/sdk.js`, `/sdk.js`) |
@@ -145,8 +149,8 @@ CONTRIBUTING.md         How to contribute
 | `OPTIONS /api/v2/ev` | CORS preflight for browser clients |
 | `POST /api/v2/wh/<provider>` | Signed webhook receiver (`shopify`, `woocommerce`, `stripe`, `generic`) |
 | `GET /healthz` | Health check (`{"ok": true}`) |
-| `GET /` | Status page (build marker, env-var presence, admin status) |
-| `GET /admin` | Admin console (Overview + EMQ, Events, Deliveries, Live Debugger, Destinations, Sources & SDK, System Health) |
+| `GET /` | Customizable public landing page (editable in Admin → Landing; hides internal details) |
+| `GET /admin` | Admin console (Overview + EMQ, Events, Deliveries, Destinations, Sources & SDK + WooCommerce/GTM export, Debugger, System Health, Landing, Audit, Profile) |
 | `GET /static/pytracking.js` | Browser SDK (also served at `/m/sdk.js` and `/sdk.js`) |
 | `GET /static/test.html` | Interactive SDK test page |
 | `GET /diag/no-content` | Confirms host proxy accepts framed `204` responses |
@@ -239,13 +243,14 @@ python purge.py              # delete one bounded batch
 | Type | Endpoint | Notes |
 | --- | --- | --- |
 | `meta` | Conversions API | Retries rate-limit codes; `fbc` built from `fbclid` |
-| `ga4` | Measurement Protocol | Client IP sent as `ip_override` |
+| `ga4` | Measurement Protocol | Stitches `_ga` `client_id` + `_ga_*` `session_id`, `ip_override`, and `DebugView` mode |
 | `tiktok` | Events API 1.3 | Reads status code from response body |
 | `klaviyo` | Events API | Requires a hashed email on the event |
 | `pinterest` | Conversions API v5 | |
 | `snap` | Marketing API v2 | |
 | `linkedin` | Marketing API | Requires an email or an IP |
 | `google_ads` | `uploadClickConversions` | Withheld when `gclid` is absent |
+| `server_template` | Custom HTTP / sGTM | Admin-editable JSON payload/header template, presets, Bearer/secret injection |
 
 Private adapters can be installed via the `tracker.adapters` Python entry-point
 group without modifying core code.

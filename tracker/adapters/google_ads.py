@@ -26,12 +26,11 @@ import urllib.parse
 from .base import (
     DEAD,
     Adapter,
-    client_user_agent,
+    click_id,
     consent_denied,
     custom_data,
     event_time,
     post_json,
-    click_id,
 )
 
 TOKEN_URL = "https://oauth2.googleapis.com/token"
