@@ -30,6 +30,7 @@ class GA4Adapter(Adapter):
         super().__init__(config, timeout)
         self.measurement_id = str(self.config.get("measurement_id") or "")
         self.api_secret = str(self.config.get("api_secret") or "")
+        self.debug_mode = str(self.config.get("debug_mode") or "").strip().lower() in ("1", "true", "yes", "on")
 
     def endpoint(self):
         # The Measurement Protocol requires the secret in the query string.
@@ -49,7 +50,8 @@ class GA4Adapter(Adapter):
         # the best source; fall back to the Meta browser id, then the event id,
         # so repeats stay consistent.
         client_id = (
-            data.get("client_id")
+            data.get("ga_client_id")
+            or data.get("client_id")
             or event.get("client_id")
             or data.get("fbp")
             or event["event_id"]
@@ -85,6 +87,13 @@ class GA4Adapter(Adapter):
         if src.get("referrer") and "page_referrer" not in params:
             params["page_referrer"] = src["referrer"]
         params["event_id"] = event["event_id"]
+        if data.get("ga_session_id"):
+            try:
+                params.setdefault("session_id", int(data["ga_session_id"]))
+            except (TypeError, ValueError):
+                pass
+        if self.debug_mode or raw_custom.get("test") is True:
+            params["debug_mode"] = 1
         agent = client_user_agent(event)
         if agent:
             params.setdefault("user_agent", agent)

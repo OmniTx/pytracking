@@ -359,6 +359,21 @@ class Pytracking_WooCommerce {
         if (!empty($_COOKIE['_fbc'])) {
             $order->update_meta_data('_pt_fbc', sanitize_text_field(wp_unslash($_COOKIE['_fbc'])));
         }
+        if (!empty($_COOKIE['_ga'])) {
+            $ga_parts = explode('.', sanitize_text_field(wp_unslash($_COOKIE['_ga'])));
+            if (count($ga_parts) >= 4 && ctype_digit($ga_parts[2]) && ctype_digit($ga_parts[3])) {
+                $order->update_meta_data('_pt_ga_cid', $ga_parts[2] . '.' . $ga_parts[3]);
+            }
+        }
+        foreach ($_COOKIE as $ckey => $cval) {
+            if (strpos((string) $ckey, '_ga_') === 0 && is_string($cval)) {
+                $gs = sanitize_text_field(wp_unslash($cval));
+                if (preg_match('/^GS1\.\d+\.(\d+)\./', $gs, $gm) || preg_match('/(?:^|\.)s(\d+)/', $gs, $gm)) {
+                    $order->update_meta_data('_pt_ga_sid', $gm[1]);
+                    break;
+                }
+            }
+        }
         $ua = '';
         if (!empty($_SERVER['HTTP_USER_AGENT'])) {
             $ua = substr(sanitize_text_field(wp_unslash($_SERVER['HTTP_USER_AGENT'])), 0, 255);
@@ -1171,6 +1186,8 @@ class Pytracking_WooCommerce {
         }
         $user_data = $this->order_user_data($order);
         $pt_id   = $order->get_meta('_pt_id');
+        $ga_cid  = $order->get_meta('_pt_ga_cid');
+        $ga_sid  = $order->get_meta('_pt_ga_sid');
         $fbp     = $order->get_meta('_pt_fbp');
         $fbc     = $order->get_meta('_pt_fbc');
         $gclid   = $order->get_meta('_pt_gclid');
@@ -1181,6 +1198,8 @@ class Pytracking_WooCommerce {
         $ref_url = $order->get_meta('_pt_referrer');
         $ch      = $order->get_meta('_pt_channel');
         if ($pt_id) $user_data['client_id'] = $pt_id;
+        if ($ga_cid) $user_data['ga_client_id'] = $ga_cid;
+        if ($ga_sid) $user_data['ga_session_id'] = $ga_sid;
         if ($fbp) $user_data['fbp'] = $fbp;
         if ($fbc) $user_data['fbc'] = $fbc;
         if ($gclid) $user_data['gclid'] = $gclid;

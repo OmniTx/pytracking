@@ -857,7 +857,10 @@ DESTINATION_FIELDS = {
         ("test_event_code", "Test event code",
          "from Events Manager > Test Events; leave blank for live data"),
     ] + _RULE_FIELDS,
-    "ga4": [("measurement_id", "Measurement id", None)] + _RULE_FIELDS,
+    "ga4": [
+        ("measurement_id", "Measurement id", None),
+        ("debug_mode", "DebugView mode", "set 1 to stream live events to GA4 DebugView; leave blank for normal"),
+    ] + _RULE_FIELDS,
     "tiktok": [("pixel_code", "Pixel code", None)] + _RULE_FIELDS,
     "klaviyo": [("company_id", "Klaviyo company id", None)] + _RULE_FIELDS,
     "pinterest": [("ad_account_id", "Pinterest ad account id", None)] + _RULE_FIELDS,
@@ -932,7 +935,7 @@ def _destination_fields(form, existing=None):
     mapping = {
         "meta": [("pixel_id", "pixel_id"), ("api_version", "api_version"),
                  ("test_event_code", "test_event_code")],
-        "ga4": [("measurement_id", "measurement_id")],
+        "ga4": [("measurement_id", "measurement_id"), ("debug_mode", "debug_mode")],
         "tiktok": [("pixel_code", "pixel_code")],
         "klaviyo": [("company_id", "company_id")],
         "pinterest": [("ad_account_id", "ad_account_id")],
@@ -949,7 +952,7 @@ def _destination_fields(form, existing=None):
         ],
     }
     _clearable = frozenset([
-        "test_event_code", "headers_json", "payload_template", "consent_signal",
+        "test_event_code", "debug_mode", "headers_json", "payload_template", "consent_signal",
     ])
     dest_type = form.get("type") or (existing or {}).get("type") or "meta"
     config = dict((existing or {}).get("config") or {})

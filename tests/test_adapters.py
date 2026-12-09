@@ -318,6 +318,19 @@ class ServerTemplateAdapterTests(unittest.TestCase):
         self.assertIsNone(adapter.map(ev))
 
 
+class GA4SessionStitchingTests(unittest.TestCase):
+    def test_prefers_ga_client_id_session_id_and_debug_mode(self):
+        ev = make_event()
+        ev["payload"]["user_data"]["ga_client_id"] = "123456.7890"
+        ev["payload"]["user_data"]["ga_session_id"] = "1730000111"
+        ev["payload"]["custom_data"]["test"] = True
+        mapped = GA4Adapter({"measurement_id": "G-123", "api_secret": "sec"}).map(ev)
+        self.assertEqual(mapped["client_id"], "123456.7890")
+        params = mapped["events"][0]["params"]
+        self.assertEqual(params["session_id"], 1730000111)
+        self.assertEqual(params["debug_mode"], 1)
+
+
 class RedactionTests(unittest.TestCase):
     def test_secrets_are_removed_from_error_text(self):
         text = ("HTTP 400 for https://www.google-analytics.com/mp/collect?"

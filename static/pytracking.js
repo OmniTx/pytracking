@@ -106,6 +106,21 @@
     if (ttclid) userData.ttclid = clip(ttclid, 200);
     var identity = cookie("_pt_id");
     if (identity) userData.client_id = identity;
+    var gaCookie = cookie("_ga");
+    if (gaCookie) {
+      var gaParts = gaCookie.split(".");
+      if (gaParts.length >= 4 && /^\d+$/.test(gaParts[2]) && /^\d+$/.test(gaParts[3])) {
+        userData.ga_client_id = gaParts[2] + "." + gaParts[3];
+      }
+    }
+    if (document.cookie) {
+      var gaSessMatch = document.cookie.match(/(?:^|; )_ga_[A-Z0-9]+=([^;]*)/);
+      if (gaSessMatch) {
+        var gs = decodeURIComponent(gaSessMatch[1]);
+        var gsDot = gs.match(/^GS1\.\d+\.(\d+)\./) || gs.match(/(?:^|\.)s(\d+)/);
+        if (gsDot && gsDot[1]) userData.ga_session_id = gsDot[1];
+      }
+    }
 
     if (props.country) userData.country = clip(String(props.country).toLowerCase(), 16);
     if (props.city || props.ct) userData.ct = clip(String(props.city || props.ct).toLowerCase(), 64);
@@ -197,6 +212,9 @@
   function pushDataLayer(name, payload) {
     if (!config.dataLayer) return;
     window.dataLayer = window.dataLayer || [];
+    if (payload.custom_data && (payload.custom_data.items || payload.custom_data.value !== undefined)) {
+      window.dataLayer.push({ ecommerce: null });
+    }
     window.dataLayer.push({
       event: "pt_" + name,
       pt_event_id: payload.event_id,
