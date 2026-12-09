@@ -40,6 +40,9 @@ Designed for cPanel's **Setup Python App** (Python 3.11–3.13, Passenger WSGI):
 Full step-by-step cPanel instructions, upgrades, backups, and troubleshooting:
 [`INSTALL.md`](INSTALL.md).
 
+Full Meta Pixel + CAPI, GA4, Google Tag Manager, Cloudflare Gateway, and
+WooCommerce tracking setup guide: [`SETUP_GUIDE.md`](SETUP_GUIDE.md).
+
 ## Easy CLI install (VPS / local)
 
 Works on Linux, macOS, and Windows with Python 3.10+ and MySQL/MariaDB:

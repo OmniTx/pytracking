@@ -137,9 +137,33 @@ def _split_statements(sql):
 
 
 def _upgrade_legacy_columns(connection):
-    """Ensure older existing databases support newer adapters like server_template."""
+    """Safely bring already-running databases up to the consolidated schema.
+
+    Skips any column/index/enum update that is already present so running
+    ``db/run_migration.py`` is completely safe on both fresh and live sites.
+    """
+    legacy_alters = (
+        "ALTER TABLE destinations ADD COLUMN config_enc TEXT NULL AFTER config_json",
+        "ALTER TABLE destinations MODIFY COLUMN config_json JSON NULL",
+        "ALTER TABLE events ADD COLUMN client_ip VARCHAR(45) NULL AFTER client_ip_hash",
+        "ALTER TABLE events ADD COLUMN consent_signals JSON NULL AFTER consent_state",
+        "ALTER TABLE tenant_keys ADD COLUMN kind ENUM('browser', 'server') NOT NULL DEFAULT 'browser' AFTER write_key",
+        "ALTER TABLE tenant_keys ADD COLUMN server_secret CHAR(64) NULL AFTER kind",
+        "ALTER TABLE events ADD INDEX idx_events_received (received_at)",
+        "ALTER TABLE deliveries MODIFY COLUMN status ENUM('pending', 'processing', 'delivered', 'dead', 'suppressed') NOT NULL DEFAULT 'pending'",
+        "ALTER TABLE users ADD COLUMN name VARCHAR(120) NULL AFTER email",
+        "ALTER TABLE users ADD COLUMN username VARCHAR(64) NULL AFTER name",
+        "ALTER TABLE users ADD UNIQUE KEY uk_user_username (username)",
+    )
     try:
         with connection.cursor() as cursor:
+            for stmt in legacy_alters:
+                try:
+                    cursor.execute(stmt)
+                except Exception as exc:
+                    if _already_exists(exc):
+                        continue
+                    raise
             cursor.execute(
                 "SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS "
                 "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'destinations' "

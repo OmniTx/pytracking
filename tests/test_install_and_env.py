@@ -118,6 +118,43 @@ class InstallerTests(unittest.TestCase):
         ):
             self.assertIn(f"CREATE TABLE IF NOT EXISTS {tbl}", sql)
 
+    def test_upgrade_legacy_columns_handles_existing_db_safely(self):
+        from db import run_migration
+
+        executed = []
+
+        class _Cursor:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def execute(self, sql):
+                executed.append(sql)
+                if "ADD COLUMN config_enc" in sql:
+                    raise RuntimeError("Duplicate column name 'config_enc'")
+
+            def fetchone(self):
+                return ("enum",)
+
+        class _Conn:
+            committed = False
+
+            def cursor(self):
+                return _Cursor()
+
+            def commit(self):
+                self.committed = True
+
+            def rollback(self):
+                raise AssertionError("rollback should not run")
+
+        conn = _Conn()
+        run_migration._upgrade_legacy_columns(conn)
+        self.assertTrue(conn.committed)
+        self.assertTrue(any("MODIFY COLUMN type VARCHAR(64)" in s for s in executed))
+
 
 if __name__ == "__main__":
     unittest.main()

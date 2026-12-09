@@ -4,7 +4,8 @@ Step-by-step installation on shared cPanel hosting with Passenger. No terminal
 is required: everything below uses cPanel panel screens.
 
 For local, VPS, or CLI-based installations, see [`README.md`](README.md) and
-run `python install.py`.
+run `python install.py`. For Meta Pixel + CAPI, GA4, GTM, and WooCommerce
+tracking setup, see [`SETUP_GUIDE.md`](SETUP_GUIDE.md).
 
 ## Prerequisites
 
