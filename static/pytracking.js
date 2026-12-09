@@ -215,9 +215,11 @@
     if (payload.custom_data && (payload.custom_data.items || payload.custom_data.value !== undefined)) {
       window.dataLayer.push({ ecommerce: null });
     }
+    var ga4Name = name === "checkout" ? "begin_checkout" : name;
     window.dataLayer.push({
       event: "pt_" + name,
       pt_event_id: payload.event_id,
+      pt_ga4_event: ga4Name,
       ecommerce: payload.custom_data
     });
   }

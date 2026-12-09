@@ -1541,11 +1541,12 @@ def download_gtm_container():
 
     dlv_vars = [
         ("1", "DLV - pt_event_id", "pt_event_id"),
-        ("2", "DLV - ecommerce", "ecommerce"),
-        ("3", "DLV - ecommerce.value", "ecommerce.value"),
-        ("4", "DLV - ecommerce.currency", "ecommerce.currency"),
-        ("5", "DLV - ecommerce.transaction_id", "ecommerce.transaction_id"),
-        ("6", "DLV - ecommerce.items", "ecommerce.items"),
+        ("2", "DLV - pt_ga4_event", "pt_ga4_event"),
+        ("3", "DLV - ecommerce", "ecommerce"),
+        ("4", "DLV - ecommerce.value", "ecommerce.value"),
+        ("5", "DLV - ecommerce.currency", "ecommerce.currency"),
+        ("6", "DLV - ecommerce.transaction_id", "ecommerce.transaction_id"),
+        ("7", "DLV - ecommerce.items", "ecommerce.items"),
     ]
     custom_events = [
         ("10", "CE - pt_page_view", "pt_page_view"),
