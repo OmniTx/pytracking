@@ -109,8 +109,8 @@ acceptance.py           End-to-end HTTP verification script
 requirements.txt        Pinned dependencies
 tracker/                Core app: admin blueprint, store, crypto, forwarder, adapters
 tracker/adapters/       Built-in provider adapters and base class
-db/migrations/          Idempotent numbered SQL migrations
-db/run_migration.py     Applies migrations in filename order
+db/migrations/          Consolidated idempotent schema (`001_init.sql`)
+db/run_migration.py     Applies schema cleanly to MySQL/MariaDB
 static/pytracking.js    Zero-dependency browser SDK
 static/test.html        Interactive SDK test page
 tests/                  Offline unittest suite (no live DB or network needed)

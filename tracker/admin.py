@@ -1925,7 +1925,7 @@ def landing_settings():
             saved = stores.admin.save_landing(payload)
         except Exception as exc:
             flash(
-                "Could not save landing page settings (run db/run_migration.py to apply 008_landing_page.sql): {0}".format(
+                "Could not save landing page settings (run db/run_migration.py): {0}".format(
                     type(exc).__name__
                 ),
                 "error",

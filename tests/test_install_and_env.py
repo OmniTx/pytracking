@@ -100,6 +100,24 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(parsed["PYTRACKING_SESSION_SECRET"], "s" * 40)
             self.assertEqual(parsed["PYTRACKING_SECRET_KEY"], existing_fernet)
 
+    def test_consolidated_init_sql_is_clean_and_complete(self):
+        from db import run_migration
+
+        files = run_migration.all_migrations()
+        self.assertEqual([os.path.basename(p) for p in files], ["001_init.sql"])
+        with open(files[0], encoding="utf-8") as fh:
+            sql = fh.read()
+        stmts = run_migration._split_statements(sql)
+        self.assertEqual(len(stmts), 11)
+        for stmt in stmts:
+            self.assertTrue(stmt.upper().startswith("CREATE TABLE IF NOT EXISTS "))
+        for tbl in (
+            "tenants", "tenant_keys", "tenant_origins", "events",
+            "destinations", "deliveries", "users", "audit_log",
+            "login_attempts", "visitor_profiles", "site_settings",
+        ):
+            self.assertIn(f"CREATE TABLE IF NOT EXISTS {tbl}", sql)
+
 
 if __name__ == "__main__":
     unittest.main()

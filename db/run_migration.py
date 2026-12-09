@@ -4,7 +4,7 @@
 Usage::
 
     python db/run_migration.py                 # every migration, in order
-    python db/run_migration.py --file db/migrations/002_deliveries.sql
+    python db/run_migration.py --file db/migrations/001_init.sql
 
 With no arguments it applies every ``*.sql`` in ``migrations/`` in filename
 order, so a hosting panel that only accepts a script path applies the whole
@@ -136,6 +136,25 @@ def _split_statements(sql):
     return [stmt.strip() for stmt in cleaned.split(";") if stmt.strip()]
 
 
+def _upgrade_legacy_columns(connection):
+    """Ensure older existing databases support newer adapters like server_template."""
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS "
+                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'destinations' "
+                "AND COLUMN_NAME = 'type'"
+            )
+            row = cursor.fetchone()
+            if row and str(row[0]).lower() == "enum":
+                cursor.execute(
+                    "ALTER TABLE destinations MODIFY COLUMN type VARCHAR(64) NOT NULL"
+                )
+        connection.commit()
+    except Exception:
+        connection.rollback()
+
+
 if __name__ == "__main__":
     args = parse_args()
     files = [args.sql_file] if args.sql_file else all_migrations()
@@ -146,6 +165,7 @@ if __name__ == "__main__":
     try:
         for path in files:
             run_migration(path, connection)
+        _upgrade_legacy_columns(connection)
     except Exception:
         sys.exit(1)
     finally:

@@ -23,7 +23,7 @@ acceptance.py       end-to-end check over real HTTP
 tracker/            adapters, forwarder logic, store, env loader, admin blueprint
   adapters/         base + provider adapters
   templates/admin/  Jinja2 templates
-db/migrations/      numbered .sql files, applied in order by db/run_migration.py
+db/migrations/      consolidated schema SQL (`001_init.sql`), applied by db/run_migration.py
 static/             browser SDK, test page, admin CSS
 tests/              offline unittest suite
 ```
