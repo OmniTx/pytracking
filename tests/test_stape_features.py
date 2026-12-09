@@ -350,6 +350,8 @@ class StapeAdminScreensTests(unittest.TestCase):
         self.assertIn(b"_pt_attr", resp.data)
         self.assertIn(b"woocommerce_add_to_cart_fragments", resp.data)
         self.assertIn(b"pt-atc-data", resp.data)
+        self.assertIn(b"_wc_order_attribution_source_type", resp.data)
+        self.assertIn(b"googlequicksearchbox", resp.data)
 
     def test_event_detail_shows_per_destination_mapped_payload(self):
         body = self.client.get("/admin/events/1").get_data(as_text=True)
