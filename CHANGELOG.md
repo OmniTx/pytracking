@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 
 ### Added
 
+- **Custom Server Tag / GTM Template Editor & GTM Web Container Export (`tracker/adapters/server_template.py`, `tracker/admin.py`, `destinations.html`, `destination_form.html`, `settings.html`)**:
+  - Added the `server_template` destination adapter so operators can create,
+    edit, preset, and test custom HTTP/JSON server tag endpoints (e.g. sGTM
+    server endpoints, custom webhooks, Slack/Discord alerts) directly from the
+    Web UI with `{{event_name}}`, `{{event_id}}`, `{{value}}`, `{{currency}}`,
+    `{{order_id}}`, `{{items}}`, `{{user_data}}`, `{{secret}}`, and optional
+    Consent Mode gating.
+  - Added **Download GTM Web Container (.json)** (`/admin/settings/gtm-container.json`)
+    in **Sources & SDK → WooCommerce & GTM** pre-configured with `pt_*` triggers
+    and `pt_event_id` / `ecommerce` DataLayer variables.
+- **WooCommerce AJAX Add-to-Cart full payload capture (`integrations/woocommerce/pytracking-woocommerce.php`)**:
+  - Added `woocommerce_loop_add_to_cart_args` data attributes and
+    `woocommerce_add_to_cart_fragments` (`pt-atc-data`) so shop-grid / category
+    AJAX `added_to_cart` events send exact product `value`, `currency`,
+    `content_name`, `content_ids`, and `contents` matching single-product ATC.
 - **WooCommerce Order Attribution & Insights metabox (`integrations/woocommerce/pytracking-woocommerce.php`)**:
   - Added client + server first/last-touch attribution capture (`_pt_attr`
     cookie, compatible with LiteSpeed full-page cache) classifying Paid Ads

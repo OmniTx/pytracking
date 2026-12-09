@@ -20,6 +20,7 @@ from .klaviyo import KlaviyoAdapter
 from .linkedin import LinkedInAdapter
 from .meta import MetaAdapter
 from .pinterest import PinterestAdapter
+from .server_template import ServerTemplateAdapter
 from .snap import SnapAdapter
 from .tiktok import TikTokAdapter
 
@@ -32,6 +33,7 @@ BUILTIN_ADAPTERS = {
     SnapAdapter.type: SnapAdapter,
     LinkedInAdapter.type: LinkedInAdapter,
     GoogleAdsAdapter.type: GoogleAdsAdapter,
+    ServerTemplateAdapter.type: ServerTemplateAdapter,
 }
 
 ENTRY_POINT_GROUP = "tracker.adapters"

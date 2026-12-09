@@ -13,6 +13,7 @@ if (!defined('ABSPATH')) {
 
 class Pytracking_WooCommerce {
     const OPTION_KEY = 'pytracking_wc_settings';
+    private $pending_ajax_atc = null;
 
     public function __construct() {
         add_action('admin_menu', array($this, 'add_admin_menu'));
@@ -20,6 +21,8 @@ class Pytracking_WooCommerce {
         add_action('wp_head', array($this, 'render_head_sdk'), 20);
         add_action('wp_footer', array($this, 'render_footer_events'), 20);
         add_action('woocommerce_add_to_cart', array($this, 'capture_add_to_cart'), 20, 6);
+        add_filter('woocommerce_loop_add_to_cart_args', array($this, 'add_loop_button_attributes'), 20, 2);
+        add_filter('woocommerce_add_to_cart_fragments', array($this, 'add_ajax_atc_fragment'), 20);
         add_action('woocommerce_checkout_create_order', array($this, 'save_order_attribution_meta'), 20, 2);
         add_action('woocommerce_store_api_checkout_update_order_meta', array($this, 'save_order_attribution_meta_blocks'), 20);
         add_action('woocommerce_payment_complete', array($this, 'send_server_purchase'), 20);
@@ -32,36 +35,72 @@ class Pytracking_WooCommerce {
         add_action('manage_shop_order_posts_custom_column', array($this, 'render_orders_source_column_legacy'), 20, 2);
     }
 
-    public function capture_add_to_cart($cart_item_key, $product_id, $quantity, $variation_id, $variation, $cart_item_data) {
-        if (wp_doing_ajax() || !function_exists('WC') || !WC()->session) {
-            return;
+    private function build_add_to_cart_props($product, $quantity = 1) {
+        $sku_or_id = (string) ($product->get_sku() ?: $product->get_id());
+        $qty = max(1, (int) $quantity);
+        $unit_price = (float) $product->get_price();
+        return array(
+            'currency'     => get_woocommerce_currency(),
+            'value'        => round($unit_price * $qty, 2),
+            'content_ids'  => array($sku_or_id),
+            'content_name' => $product->get_name(),
+            'content_type' => 'product',
+            'contents'     => array(array(
+                'id'         => $sku_or_id,
+                'quantity'   => $qty,
+                'item_price' => $unit_price,
+            )),
+            'num_items'    => $qty,
+            'quantity'     => $qty,
+            'items'        => array(array(
+                'item_id'   => $sku_or_id,
+                'item_name' => $product->get_name(),
+                'quantity'  => $qty,
+                'price'     => $unit_price,
+            )),
+        );
+    }
+
+    public function add_loop_button_attributes($args, $product) {
+        if (!$product || !is_a($product, 'WC_Product')) {
+            return $args;
         }
+        if (!isset($args['attributes']) || !is_array($args['attributes'])) {
+            $args['attributes'] = array();
+        }
+        $args['attributes']['data-pt-sku'] = (string) ($product->get_sku() ?: $product->get_id());
+        $args['attributes']['data-pt-name'] = (string) $product->get_name();
+        $args['attributes']['data-pt-price'] = (string) ((float) $product->get_price());
+        return $args;
+    }
+
+    public function add_ajax_atc_fragment($fragments) {
+        if (!empty($this->pending_ajax_atc) && is_array($this->pending_ajax_atc)) {
+            $fragments['span.pt-atc-data'] = '<span class="pt-atc-data" style="display:none" data-pt-atc="' . esc_attr(wp_json_encode($this->pending_ajax_atc)) . '"></span>';
+            $this->pending_ajax_atc = null;
+        }
+        return $fragments;
+    }
+
+    public function capture_add_to_cart($cart_item_key, $product_id, $quantity, $variation_id, $variation, $cart_item_data) {
         $pid = $variation_id ? $variation_id : $product_id;
         $product = wc_get_product($pid);
         if (!$product) {
             return;
         }
-        $sku_or_id = (string) ($product->get_sku() ?: $product->get_id());
-        $qty = max(1, (int) $quantity);
-        $unit_price = (float) $product->get_price();
+        $props = $this->build_add_to_cart_props($product, $quantity);
+        if (wp_doing_ajax()) {
+            $this->pending_ajax_atc = $props;
+            return;
+        }
+        if (!function_exists('WC') || !WC()->session) {
+            return;
+        }
         $queued = WC()->session->get('_pytracking_atc_queue', array());
         $queued[] = array(
             'name' => 'add_to_cart',
             'meta' => 'AddToCart',
-            'props' => array(
-                'currency'     => get_woocommerce_currency(),
-                'value'        => round($unit_price * $qty, 2),
-                'content_ids'  => array($sku_or_id),
-                'content_name' => $product->get_name(),
-                'content_type' => 'product',
-                'quantity'     => $qty,
-                'items'        => array(array(
-                    'item_id'   => $sku_or_id,
-                    'item_name' => $product->get_name(),
-                    'quantity'  => $qty,
-                    'price'     => $unit_price,
-                )),
-            ),
+            'props' => $props,
         );
         WC()->session->set('_pytracking_atc_queue', $queued);
     }
@@ -852,11 +891,36 @@ class Pytracking_WooCommerce {
             }
         }
         ?>
+        <span class="pt-atc-data" style="display:none"></span>
         <script data-no-optimize="1" data-cfasync="false" nowprocket>
         (function () {
             if (!window.pytracking) return;
             var metaDedupe = <?php echo $meta_dedupe ? 'true' : 'false'; ?>;
             var queued = <?php echo wp_json_encode($events_to_fire); ?>;
+            function toFbProps(p) {
+                var fbProps = {};
+                if (!p) return fbProps;
+                if (p.value !== undefined) fbProps.value = p.value;
+                if (p.currency) fbProps.currency = p.currency;
+                if (p.content_ids) fbProps.content_ids = p.content_ids;
+                if (p.content_type) fbProps.content_type = p.content_type;
+                if (p.contents) fbProps.contents = p.contents;
+                if (p.num_items !== undefined) fbProps.num_items = p.num_items;
+                if (p.content_name) fbProps.content_name = p.content_name;
+                return fbProps;
+            }
+            function readAjaxFragment(fragments) {
+                try {
+                    var html = fragments && fragments['span.pt-atc-data'];
+                    if (!html) return null;
+                    var tmp = document.createElement('div');
+                    tmp.innerHTML = html;
+                    var el = tmp.querySelector('[data-pt-atc]');
+                    return el ? JSON.parse(el.getAttribute('data-pt-atc')) : null;
+                } catch (err) {
+                    return null;
+                }
+            }
             queued.forEach(function (ev) {
                 if (ev.name === 'purchase' && ev.props && ev.props.event_id && window.sessionStorage) {
                     var seenKey = 'pt_sent_' + ev.props.event_id;
@@ -866,15 +930,7 @@ class Pytracking_WooCommerce {
                 var eid = window.pytracking.track(ev.name, ev.props);
                 var fbReady = typeof window.fbq === 'function';
                 if (metaDedupe && fbReady && eid) {
-                    var fbProps = {};
-                    if (ev.props.value !== undefined) fbProps.value = ev.props.value;
-                    if (ev.props.currency) fbProps.currency = ev.props.currency;
-                    if (ev.props.content_ids) fbProps.content_ids = ev.props.content_ids;
-                    if (ev.props.content_type) fbProps.content_type = ev.props.content_type;
-                    if (ev.props.contents) fbProps.contents = ev.props.contents;
-                    if (ev.props.num_items !== undefined) fbProps.num_items = ev.props.num_items;
-                    if (ev.props.content_name) fbProps.content_name = ev.props.content_name;
-                    window.fbq('track', ev.meta, fbProps, { eventID: eid });
+                    window.fbq('track', ev.meta, toFbProps(ev.props), { eventID: eid });
                 }
                 if (window._ptDebug && window.console) {
                     console.log('[pytracking-wc]', ev.meta, { eventID: eid, fbqFired: metaDedupe && fbReady && !!eid });
@@ -883,18 +939,31 @@ class Pytracking_WooCommerce {
 
             if (window.jQuery) {
                 window.jQuery(document.body).on('added_to_cart', function (e, fragments, hash, button) {
-                    var props = { currency: <?php echo wp_json_encode(get_woocommerce_currency()); ?> };
-                    if (button && button.data('product_id')) {
-                        props.content_ids = [String(button.data('product_id'))];
-                        props.content_type = 'product';
+                    var props = readAjaxFragment(fragments);
+                    if (!props) {
+                        var currency = <?php echo wp_json_encode(get_woocommerce_currency()); ?>;
+                        var cid = button && (button.data('ptSku') || button.data('product_id')) ? String(button.data('ptSku') || button.data('product_id')) : '';
+                        var qty = button && button.data('quantity') ? Math.max(1, parseInt(button.data('quantity'), 10) || 1) : 1;
+                        var price = button && button.data('ptPrice') !== undefined ? parseFloat(button.data('ptPrice')) : NaN;
+                        var pname = button && button.data('ptName') ? String(button.data('ptName')) : '';
+                        props = { currency: currency, content_type: 'product', quantity: qty, num_items: qty };
+                        if (cid) props.content_ids = [cid];
+                        if (pname) props.content_name = pname;
+                        if (!isNaN(price)) {
+                            props.value = Math.round(price * qty * 100) / 100;
+                            if (cid) {
+                                props.contents = [{ id: cid, quantity: qty, item_price: price }];
+                                props.items = [{ item_id: cid, item_name: pname || cid, quantity: qty, price: price }];
+                            }
+                        }
                     }
                     var eid = window.pytracking.addToCart(props);
                     var fbReady = typeof window.fbq === 'function';
                     if (metaDedupe && fbReady && eid) {
-                        window.fbq('track', 'AddToCart', props, { eventID: eid });
+                        window.fbq('track', 'AddToCart', toFbProps(props), { eventID: eid });
                     }
                     if (window._ptDebug && window.console) {
-                        console.log('[pytracking-wc] AddToCart', { eventID: eid, fbqFired: metaDedupe && fbReady && !!eid });
+                        console.log('[pytracking-wc] AddToCart', { eventID: eid, fbqFired: metaDedupe && fbReady && !!eid, props: props });
                     }
                 });
             }

@@ -161,7 +161,8 @@
 
     <div class="panel">
       <h2>GTM + Browser Pixel Deduplication</h2>
-      <p class="hint">When <code>dataLayer: true</code> is enabled in <code>pytracking.init()</code>, every tracked event pushes <code>pt_event_id</code> to <code>window.dataLayer</code> and returns the <code>event_id</code> synchronously:</p>
+      <p class="hint">When <code>dataLayer: true</code> is enabled in <code>pytracking.init()</code>, every tracked event pushes <code>pt_event_id</code> and GA4 <code>ecommerce</code> data to <code>window.dataLayer</code> and returns the <code>event_id</code> synchronously.</p>
+      <p><a class="btn btn-ghost btn-sm" href="{{ url_for('admin.download_gtm_container') }}">Download GTM Web Container (.json)</a></p>
       <div class="code-block">
         <button class="copy-btn" type="button" data-copy-target="snippet-gtm">Copy</button>
         <pre class="payload" id="snippet-gtm">&lt;script src="{{ request.url_root }}m/sdk.js"&gt;&lt;/script&gt;

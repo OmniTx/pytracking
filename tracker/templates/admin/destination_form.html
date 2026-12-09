@@ -17,19 +17,77 @@
     <label for="name">Label</label>
     <input id="name" name="name" value="{{ dest.name }}" required>
 
+    {% if dest.type == 'server_template' %}
+    <div class="hint" style="margin-bottom:.25rem">
+      <strong>Quick presets:</strong>
+      <button class="btn btn-ghost btn-sm" type="button" data-tpl-preset="sgtm">sGTM Server Endpoint</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-tpl-preset="webhook">Full JSON Webhook</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-tpl-preset="slack">Slack / Discord Alert</button>
+    </div>
+    {% endif %}
+
     {% for field, label, hint in fields %}
     <label for="{{ field }}">{{ label }}{% if hint %} <span class="muted">({{ hint }})</span>{% endif %}</label>
+    {% if field in ('payload_template', 'headers_json') %}
+    <textarea id="{{ field }}" name="{{ field }}" rows="{{ 9 if field == 'payload_template' else 4 }}"
+              style="width:100%;font-family:monospace;font-size:.82rem">{{ dest.shown.get(field, '') }}</textarea>
+    {% elif dest.type == 'server_template' and field == 'method' %}
+    <select id="{{ field }}" name="{{ field }}">
+      {% for m in ('POST', 'PUT', 'PATCH') %}
+      <option value="{{ m }}" {% if dest.shown.get('method', 'POST') == m %}selected{% endif %}>{{ m }}</option>
+      {% endfor %}
+    </select>
+    {% else %}
     <input id="{{ field }}" name="{{ field }}"
            value="{{ dest.shown.get(field, '') }}"
            {% if field == 'test_event_code' %}placeholder="TEST12345"{% endif %}>
+    {% endif %}
     {% endfor %}
 
-    {% for key in dest.redacted %}
-    <label for="{{ key }}">{{ key }} <span class="muted">(leave blank to keep existing)</span></label>
-    <input id="{{ key }}" name="{{ key }}" type="password" autocomplete="off">
+    {% if dest.type == 'server_template' %}
+    <p class="hint">Available tokens: <code>{{ '{{event_name}}' }}</code>, <code>{{ '{{event_id}}' }}</code>, <code>{{ '{{event_time}}' }}</code>, <code>{{ '{{value}}' }}</code>, <code>{{ '{{currency}}' }}</code>, <code>{{ '{{order_id}}' }}</code>, <code>{{ '{{items}}' }}</code>, <code>{{ '{{user_data}}' }}</code>, <code>{{ '{{custom_data}}' }}</code>, <code>{{ '{{client_ip}}' }}</code>, <code>{{ '{{user_agent}}' }}</code>, <code>{{ '{{page_url}}' }}</code>, <code>{{ '{{client_id}}' }}</code>, <code>{{ '{{fbp}}' }}</code>, <code>{{ '{{fbc}}' }}</code>, <code>{{ '{{gclid}}' }}</code>, <code>{{ '{{ttclid}}' }}</code>, <code>{{ '{{em}}' }}</code>, <code>{{ '{{ph}}' }}</code>, <code>{{ '{{country}}' }}</code>, <code>{{ '{{city}}' }}</code>.</p>
+    {% endif %}
+
+    {% for skey, slabel in secret_fields %}
+    <label for="{{ skey }}">{{ slabel }} <span class="muted">{% if skey in dest.redacted %}(already set — leave blank to keep existing){% else %}(optional){% endif %}</span></label>
+    <input id="{{ skey }}" name="{{ skey }}" type="password" autocomplete="off">
     {% endfor %}
 
     <button class="btn" type="submit">Save changes</button>
   </form>
 </div>
+
+{% if dest.type == 'server_template' %}
+<script>
+(function () {
+  var PRESETS = {
+    sgtm: {
+      method: "POST",
+      headers_json: '{\n  "X-Gtm-Server-Preview": "",\n  "X-Pytracking-Secret": "{{secret}}"\n}',
+      payload_template: '{\n  "event_name": "{{event_name}}",\n  "event_id": "{{event_id}}",\n  "timestamp": {{event_time}},\n  "page_location": "{{page_url}}",\n  "client_id": "{{client_id}}",\n  "ip_override": "{{client_ip}}",\n  "user_agent": "{{user_agent}}",\n  "value": {{value}},\n  "currency": "{{currency}}",\n  "transaction_id": "{{order_id}}",\n  "items": {{items}},\n  "user_data": {{user_data}}\n}'
+    },
+    webhook: {
+      method: "POST",
+      headers_json: '{\n  "X-Webhook-Token": "{{secret}}"\n}',
+      payload_template: '{\n  "event_name": "{{event_name}}",\n  "event_id": "{{event_id}}",\n  "event_time": {{event_time}},\n  "order_id": "{{order_id}}",\n  "value": {{value}},\n  "currency": "{{currency}}",\n  "items": {{items}},\n  "user_data": {{user_data}},\n  "custom_data": {{custom_data}},\n  "source_url": "{{page_url}}"\n}'
+    },
+    slack: {
+      method: "POST",
+      headers_json: "{}",
+      payload_template: '{\n  "text": "pytracking: {{event_name}} | {{currency}} {{value}} | Order: {{order_id}} | URL: {{page_url}}"\n}'
+    }
+  };
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest("[data-tpl-preset]");
+    if (!btn) return;
+    var preset = PRESETS[btn.getAttribute("data-tpl-preset")];
+    if (!preset) return;
+    Object.keys(preset).forEach(function (k) {
+      var el = document.getElementById(k);
+      if (el) el.value = preset[k];
+    });
+  });
+})();
+</script>
+{% endif %}
 {% endblock %}

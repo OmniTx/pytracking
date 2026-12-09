@@ -272,13 +272,50 @@ class TikTokAdapterTests(unittest.TestCase):
 
 class RegistryTests(unittest.TestCase):
     def test_builtin_types_registered(self):
-        for name in ("meta", "ga4", "tiktok"):
+        for name in ("meta", "ga4", "tiktok", "server_template"):
             self.assertIn(name, registered_types())
             self.assertTrue(issubclass(get_adapter(name), object))
 
     def test_unknown_type_raises(self):
         with self.assertRaises(KeyError):
             get_adapter("no-such-provider")
+
+
+class ServerTemplateAdapterTests(unittest.TestCase):
+    def test_custom_template_renders_and_posts(self):
+        adapter_cls = get_adapter("server_template")
+        template = (
+            '{"event":"{{event_name}}","id":"{{event_id}}",'
+            '"amount":{{value}},"items":{{items}},"em":"{{em}}"}'
+        )
+        headers_tpl = '{"X-Hook-Secret":"{{secret}}"}'
+        with HTTPServerFixture('{"ok":true}', 200) as server:
+            adapter = adapter_cls({
+                "endpoint_url": server.url,
+                "method": "POST",
+                "headers_json": headers_tpl,
+                "payload_template": template,
+                "access_token": "sec-xyz",
+            })
+            ev = make_event()
+            ev["payload"]["custom_data"]["items"] = [{"item_id": "SKU1", "price": 49.99, "quantity": 1}]
+            status, body, verdict = adapter.deliver(ev)
+            self.assertEqual(status, 200)
+            self.assertEqual(verdict, SUCCESS)
+            self.assertEqual(server.server.last_headers.get("X-Hook-Secret"), "sec-xyz")
+            sent = json.loads(server.server.last_body.decode("utf-8"))
+            self.assertEqual(sent["event"], "purchase")
+            self.assertEqual(sent["id"], "evt-1")
+            self.assertEqual(sent["amount"], 49.99)
+            self.assertEqual(sent["items"][0]["item_id"], "SKU1")
+
+    def test_respects_optional_consent_signal(self):
+        adapter = get_adapter("server_template")({
+            "endpoint_url": "https://example.invalid/collect",
+            "consent_signal": "ad_user_data",
+        })
+        ev = make_event(consent_signals={"ad_user_data": "denied"})
+        self.assertIsNone(adapter.map(ev))
 
 
 class RedactionTests(unittest.TestCase):

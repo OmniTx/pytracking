@@ -869,6 +869,17 @@ DESTINATION_FIELDS = {
         ("conversion_action", "Conversion action",
          "customers/<id>/conversionActions/<id>"),
     ] + _RULE_FIELDS,
+    "server_template": [
+        ("endpoint_url", "Endpoint URL",
+         "https://your-sgtm-or-webhook.example/collect"),
+        ("method", "HTTP method", "POST, PUT, or PATCH (default POST)"),
+        ("headers_json", "Custom headers (JSON)",
+         'optional JSON object, e.g. {"X-API-Key": "{{secret}}"}'),
+        ("payload_template", "JSON payload template",
+         "leave blank for full canonical JSON, or use {{event_name}}, {{event_id}}, {{value}}, {{currency}}, {{order_id}}, {{items}}, {{user_data}}"),
+        ("consent_signal", "Consent signal gate",
+         "optional: ad_user_data or analytics_storage"),
+    ] + _RULE_FIELDS,
 }
 
 #: Secret inputs required per destination type on creation.
@@ -886,12 +897,34 @@ DESTINATION_SECRETS = {
         ("refresh_token", "OAuth refresh token"),
         ("developer_token", "Developer token"),
     ],
+    "server_template": [
+        ("access_token", "Secret / Bearer token (optional, usable as {{secret}} in headers)"),
+    ],
 }
 
 #: Config keys that identify a destination. A saved config with none of these
 #: means the stored value could not be read, not that the user meant to clear it.
 _IDENTIFIER_KEYS = ("pixel_id", "measurement_id", "pixel_code", "company_id",
-                    "ad_account_id", "conversion_urn", "customer_id")
+                    "ad_account_id", "conversion_urn", "customer_id",
+                    "endpoint_url")
+
+
+def _validate_server_template_config(tenant_id, config):
+    """Validate URL, header JSON, and payload template before saving."""
+    from .adapters.server_template import (
+        ServerTemplateAdapter,
+        _render_json_template,
+        _validate_endpoint_url,
+    )
+
+    _validate_endpoint_url(config.get("endpoint_url"))
+    headers_json = (config.get("headers_json") or "").strip()
+    if headers_json:
+        parsed_headers = _render_json_template(headers_json, {"secret": "test"})
+        if not isinstance(parsed_headers, dict):
+            raise ValueError("headers_json must decode to a JSON object")
+    sample = _build_test_sample(tenant_id)
+    ServerTemplateAdapter(config).map(sample)
 
 
 def _destination_fields(form, existing=None):
@@ -907,7 +940,17 @@ def _destination_fields(form, existing=None):
         "linkedin": [("conversion_urn", "conversion_urn")],
         "google_ads": [("customer_id", "customer_id"),
                        ("conversion_action", "conversion_action")],
+        "server_template": [
+            ("endpoint_url", "endpoint_url"),
+            ("method", "method"),
+            ("headers_json", "headers_json"),
+            ("payload_template", "payload_template"),
+            ("consent_signal", "consent_signal"),
+        ],
     }
+    _clearable = frozenset([
+        "test_event_code", "headers_json", "payload_template", "consent_signal",
+    ])
     dest_type = form.get("type") or (existing or {}).get("type") or "meta"
     config = dict((existing or {}).get("config") or {})
     for field, key in mapping.get(dest_type, []):
@@ -916,10 +959,9 @@ def _destination_fields(form, existing=None):
         value = (form.get(field) or "").strip()
         if value:
             config[key] = value
-        elif field == "test_event_code":
-            # Clearing the field removes the code rather than keeping a stale
-            # one: an old code means events keep going to Test Events and never
-            # reach live data, which is confusing to debug.
+        elif field in _clearable:
+            # Clearing optional template/test fields removes them cleanly rather
+            # than keeping a stale value after editing.
             config.pop(key, None)
 
     for rule_key in ("event_filter", "event_map"):
@@ -970,6 +1012,12 @@ def destination_new():
         flash("Pick a tenant first.", "warning")
         return redirect(url_for("admin.destinations"))
     dest_type, config = _destination_fields(request.form)
+    if dest_type == "server_template":
+        try:
+            _validate_server_template_config(tenant_id, config)
+        except Exception as exc:
+            flash("Invalid server template: {0}".format(exc), "error")
+            return redirect(url_for("admin.destinations", tenant=tenant_id))
     get_stores().tenants.save_destination(
         tenant_id, dest_type, request.form.get("name") or "live", config)
     audit("destination.create", "destination", None, dest_type)
@@ -990,6 +1038,7 @@ def destination_form(destination_id):
     row["shown"], row["redacted"] = masking.mask_config(row["config"])
     return render_template("admin/destination_form.html", dest=row, error=None,
                            fields=DESTINATION_FIELDS.get(row["type"], []),
+                           secret_fields=DESTINATION_SECRETS.get(row["type"], []),
                            tenant=_tenant_record(tenant_id))
 
 
@@ -1008,6 +1057,14 @@ def destination_save(destination_id):
         return redirect(url_for("admin.destinations"))
 
     dest_type, config = _destination_fields(request.form, existing)
+    if dest_type == "server_template":
+        try:
+            _validate_server_template_config(tenant_id, config)
+        except Exception as exc:
+            flash("Invalid server template: {0}".format(exc), "error")
+            return redirect(url_for("admin.destination_form",
+                                    destination_id=destination_id,
+                                    tenant=tenant_id))
 
     # Guard against a silent wipe: if the form posted no identifiers at all,
     # the config that was read must have been empty. That happens when the row
@@ -1467,6 +1524,97 @@ def download_woocommerce_plugin():
         mimetype="text/plain; charset=utf-8",
         headers={
             "Content-Disposition": "attachment; filename=pytracking-woocommerce.php"
+        },
+    )
+
+
+@bp.route("/settings/gtm-container.json")
+@login_required
+def download_gtm_container():
+    """Export a starter Google Tag Manager Web container JSON for pytracking."""
+    import json
+    from datetime import datetime, timezone
+    from flask import Response
+
+    dlv_vars = [
+        ("1", "DLV - pt_event_id", "pt_event_id"),
+        ("2", "DLV - ecommerce", "ecommerce"),
+        ("3", "DLV - ecommerce.value", "ecommerce.value"),
+        ("4", "DLV - ecommerce.currency", "ecommerce.currency"),
+        ("5", "DLV - ecommerce.transaction_id", "ecommerce.transaction_id"),
+        ("6", "DLV - ecommerce.items", "ecommerce.items"),
+    ]
+    custom_events = [
+        ("10", "CE - pt_page_view", "pt_page_view"),
+        ("11", "CE - pt_view_item", "pt_view_item"),
+        ("12", "CE - pt_add_to_cart", "pt_add_to_cart"),
+        ("13", "CE - pt_checkout", "pt_checkout"),
+        ("14", "CE - pt_purchase", "pt_purchase"),
+    ]
+
+    container = {
+        "exportFormatVersion": 2,
+        "exportTime": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+        "containerVersion": {
+            "path": "accounts/0/containers/0/versions/0",
+            "accountId": "0",
+            "containerId": "0",
+            "containerVersionId": "0",
+            "container": {
+                "path": "accounts/0/containers/0",
+                "accountId": "0",
+                "containerId": "0",
+                "name": "pytracking WooCommerce Web Container",
+                "usageContext": ["WEB"],
+            },
+            "builtInVariable": [
+                {"accountId": "0", "containerId": "0", "type": "PAGE_URL", "name": "Page URL"},
+                {"accountId": "0", "containerId": "0", "type": "PAGE_PATH", "name": "Page Path"},
+                {"accountId": "0", "containerId": "0", "type": "REFERRER", "name": "Referrer"},
+                {"accountId": "0", "containerId": "0", "type": "EVENT", "name": "Event"},
+            ],
+            "variable": [
+                {
+                    "accountId": "0",
+                    "containerId": "0",
+                    "variableId": vid,
+                    "name": vname,
+                    "type": "v",
+                    "parameter": [
+                        {"type": "INTEGER", "key": "dataLayerVersion", "value": "2"},
+                        {"type": "BOOLEAN", "key": "setDefaultValue", "value": "false"},
+                        {"type": "TEMPLATE", "key": "name", "value": dl_name},
+                    ],
+                }
+                for vid, vname, dl_name in dlv_vars
+            ],
+            "trigger": [
+                {
+                    "accountId": "0",
+                    "containerId": "0",
+                    "triggerId": tid,
+                    "name": tname,
+                    "type": "CUSTOM_EVENT",
+                    "customEventFilter": [
+                        {
+                            "type": "EQUALS",
+                            "parameter": [
+                                {"type": "TEMPLATE", "key": "arg0", "value": "{{_event}}"},
+                                {"type": "TEMPLATE", "key": "arg1", "value": ev_name},
+                            ],
+                        }
+                    ],
+                }
+                for tid, tname, ev_name in custom_events
+            ],
+            "tag": [],
+        },
+    }
+    return Response(
+        json.dumps(container, indent=2),
+        mimetype="application/json; charset=utf-8",
+        headers={
+            "Content-Disposition": "attachment; filename=pytracking-gtm-container.json"
         },
     )
 

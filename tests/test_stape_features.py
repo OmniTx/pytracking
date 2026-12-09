@@ -348,6 +348,8 @@ class StapeAdminScreensTests(unittest.TestCase):
         self.assertIn(b"pytracking_order_insights", resp.data)
         self.assertIn(b"chatgpt.com", resp.data)
         self.assertIn(b"_pt_attr", resp.data)
+        self.assertIn(b"woocommerce_add_to_cart_fragments", resp.data)
+        self.assertIn(b"pt-atc-data", resp.data)
 
     def test_event_detail_shows_per_destination_mapped_payload(self):
         body = self.client.get("/admin/events/1").get_data(as_text=True)
@@ -776,6 +778,78 @@ class StapeAdminScreensTests(unittest.TestCase):
             self.assertEqual(del_resp.status_code, 302)
             self.assertEqual(deleted, [(7, TENANT_A)])
             self.assertNotIn(7, [k["id"] for k in tenants.keys[TENANT_A]])
+
+    def test_server_template_crud_and_gtm_container_export(self):
+        saved = []
+
+        def fake_save_dest(tid, dtype, name, config, destination_id=None):
+            row = {
+                "id": destination_id or 99,
+                "tenant_id": tid,
+                "type": dtype,
+                "name": name,
+                "config": dict(config),
+                "active": 1,
+            }
+            saved.append(row)
+            return row["id"]
+
+        self.tenants.save_destination = fake_save_dest
+        self.tenants.get_destination = lambda did, tid: (
+            saved[-1] if saved and did == 99 and tid == TENANT_A else None
+        )
+
+        # Create server_template from Destinations form
+        resp = self.client.post(
+            "/admin/destinations/new",
+            data={
+                "csrf_token": "test-csrf",
+                "tenant": str(TENANT_A),
+                "type": "server_template",
+                "name": "sgtm-live",
+                "endpoint_url": "https://sst.example.com/collect",
+                "method": "POST",
+                "headers_json": '{"X-Token":"{{secret}}"}',
+                "payload_template": '{"ev":"{{event_name}}","val":{{value}}}',
+                "access_token": "tok-sgtm",
+            },
+            follow_redirects=False,
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(saved[-1]["type"], "server_template")
+        self.assertEqual(saved[-1]["config"]["endpoint_url"], "https://sst.example.com/collect")
+
+        # Edit existing server_template via destination_form + destination_save
+        form_page = self.client.get("/admin/destinations/99").get_data(as_text=True)
+        self.assertIn("Quick presets:", form_page)
+        self.assertIn("payload_template", form_page)
+        edit_resp = self.client.post(
+            "/admin/destinations/99",
+            data={
+                "csrf_token": "test-csrf",
+                "tenant": str(TENANT_A),
+                "type": "server_template",
+                "name": "sgtm-live",
+                "endpoint_url": "https://sst.example.com/v2",
+                "method": "PUT",
+                "headers_json": "",
+                "payload_template": '{"event":"{{event_name}}"}',
+            },
+            follow_redirects=False,
+        )
+        self.assertEqual(edit_resp.status_code, 302)
+        self.assertEqual(saved[-1]["config"]["method"], "PUT")
+        self.assertNotIn("headers_json", saved[-1]["config"])
+
+        # Download GTM Web Container JSON export
+        gtm = self.client.get("/admin/settings/gtm-container.json")
+        self.assertEqual(gtm.status_code, 200)
+        container = gtm.get_json()
+        self.assertEqual(container["exportFormatVersion"], 2)
+        triggers = [t["name"] for t in container["containerVersion"]["trigger"]]
+        self.assertIn("CE - pt_purchase", triggers)
+        dl_vars = [v["name"] for v in container["containerVersion"]["variable"]]
+        self.assertIn("DLV - pt_event_id", dl_vars)
 
 
 if __name__ == "__main__":
