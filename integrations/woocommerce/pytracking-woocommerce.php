@@ -36,8 +36,23 @@ class Pytracking_WooCommerce {
         add_action('manage_shop_order_posts_custom_column', array($this, 'render_orders_source_column_legacy'), 20, 2);
     }
 
+    private function get_catalog_id($product, $fallback_id = 0) {
+        $s = self::settings();
+        $mode = isset($s['content_id_mode']) ? $s['content_id_mode'] : 'id';
+        if ($product && is_a($product, 'WC_Product')) {
+            if ($mode === 'sku') {
+                $sku = (string) $product->get_sku();
+                if ($sku !== '') {
+                    return $sku;
+                }
+            }
+            return (string) $product->get_id();
+        }
+        return (string) $fallback_id;
+    }
+
     private function build_add_to_cart_props($product, $quantity = 1) {
-        $sku_or_id = (string) ($product->get_sku() ?: $product->get_id());
+        $sku_or_id = $this->get_catalog_id($product);
         $qty = max(1, (int) $quantity);
         $unit_price = (float) $product->get_price();
         return array(
@@ -69,7 +84,7 @@ class Pytracking_WooCommerce {
         if (!isset($args['attributes']) || !is_array($args['attributes'])) {
             $args['attributes'] = array();
         }
-        $args['attributes']['data-pt-sku'] = (string) ($product->get_sku() ?: $product->get_id());
+        $args['attributes']['data-pt-sku'] = $this->get_catalog_id($product);
         $args['attributes']['data-pt-name'] = (string) $product->get_name();
         $args['attributes']['data-pt-price'] = (string) ((float) $product->get_price());
         return $args;
@@ -658,15 +673,16 @@ class Pytracking_WooCommerce {
 
     public static function defaults() {
         return array(
-            'server_url'    => '',
-            'write_key'     => '',
-            'stealth_mode'  => 1,
-            'datalayer'     => 1,
-            'meta_dedupe'   => 1,
-            'meta_pixel_id' => '',
-            'gtm_id'        => '',
-            'server_key'    => '',
-            'server_secret' => '',
+            'server_url'      => '',
+            'write_key'       => '',
+            'stealth_mode'    => 1,
+            'datalayer'       => 1,
+            'meta_dedupe'     => 1,
+            'content_id_mode' => 'id',
+            'meta_pixel_id'   => '',
+            'gtm_id'          => '',
+            'server_key'      => '',
+            'server_secret'   => '',
         );
     }
 
@@ -697,6 +713,8 @@ class Pytracking_WooCommerce {
         $out['stealth_mode']  = !empty($input['stealth_mode']) ? 1 : 0;
         $out['datalayer']     = !empty($input['datalayer']) ? 1 : 0;
         $out['meta_dedupe']   = !empty($input['meta_dedupe']) ? 1 : 0;
+        $cid_mode = isset($input['content_id_mode']) ? sanitize_key($input['content_id_mode']) : 'id';
+        $out['content_id_mode'] = in_array($cid_mode, array('id', 'sku'), true) ? $cid_mode : 'id';
         $out['meta_pixel_id'] = preg_replace('/[^0-9]/', '', isset($input['meta_pixel_id']) ? (string) $input['meta_pixel_id'] : '');
         $raw_gtm = strtoupper(preg_replace('/[^A-Za-z0-9-]/', '', isset($input['gtm_id']) ? (string) $input['gtm_id'] : ''));
         $out['gtm_id'] = preg_match('/^GTM-[A-Z0-9]+$/', $raw_gtm) ? $raw_gtm : '';
@@ -741,6 +759,16 @@ class Pytracking_WooCommerce {
                         <td>
                             <label><input type="checkbox" name="<?php echo esc_attr(self::OPTION_KEY); ?>[datalayer]" value="1" <?php checked($s['datalayer'], 1); ?>> Push events with <code>pt_event_id</code> to <code>window.dataLayer</code> for GTM</label><br>
                             <label><input type="checkbox" name="<?php echo esc_attr(self::OPTION_KEY); ?>[meta_dedupe]" value="1" <?php checked($s['meta_dedupe'], 1); ?>> Automatically pass matching <code>eventID</code> to <code>fbq()</code> if Meta Pixel is active</label>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row"><label for="pt_cid_mode">Catalog Content ID</label></th>
+                        <td>
+                            <select id="pt_cid_mode" name="<?php echo esc_attr(self::OPTION_KEY); ?>[content_id_mode]">
+                                <option value="id" <?php selected($s['content_id_mode'], 'id'); ?>>WooCommerce Product ID (recommended for CTX Feed defaults)</option>
+                                <option value="sku" <?php selected($s['content_id_mode'], 'sku'); ?>>Product SKU (falls back to Product ID)</option>
+                            </select>
+                            <p class="description">Must match the <code>id</code> field in your CTX Feed / Meta Catalog so Dynamic Product Ads match 100%.</p>
                         </td>
                     </tr>
                     <tr>
@@ -996,7 +1024,7 @@ class Pytracking_WooCommerce {
                 $product = wc_get_product(get_the_ID());
             }
             if ($product && is_a($product, 'WC_Product')) {
-                $pid_or_sku = (string) ($product->get_sku() ?: $product->get_id());
+                $pid_or_sku = $this->get_catalog_id($product);
                 $price = (float) $product->get_price();
                 $events_to_fire[] = array(
                     'name' => 'view_item',
@@ -1030,7 +1058,7 @@ class Pytracking_WooCommerce {
                 $num_items = 0;
                 foreach ($order->get_items() as $item) {
                     $prod = $item->get_product();
-                    $sku_or_id = (string) ($prod ? ($prod->get_sku() ?: $prod->get_id()) : $item->get_product_id());
+                    $sku_or_id = $this->get_catalog_id($prod, $item->get_variation_id() ?: $item->get_product_id());
                     $qty = max(1, (int) $item->get_quantity());
                     $unit_price = (float) $order->get_item_total($item, false, false);
                     $ids[] = $sku_or_id;
@@ -1067,7 +1095,7 @@ class Pytracking_WooCommerce {
             foreach (WC()->cart->get_cart() as $cart_item) {
                 $prod = $cart_item['data'];
                 if ($prod) {
-                    $cid = (string) ($prod->get_sku() ?: $prod->get_id());
+                    $cid = $this->get_catalog_id($prod, isset($cart_item['variation_id']) && $cart_item['variation_id'] ? $cart_item['variation_id'] : $cart_item['product_id']);
                     $qty = max(1, (int) $cart_item['quantity']);
                     $ids[] = $cid;
                     $num_items += $qty;
@@ -1207,13 +1235,24 @@ class Pytracking_WooCommerce {
         if ($ua) $user_data['client_user_agent'] = $ua;
 
         $items = array();
+        $contents = array();
+        $ids = array();
         foreach ($order->get_items() as $item) {
             $prod = $item->get_product();
+            $cid = $this->get_catalog_id($prod, $item->get_variation_id() ?: $item->get_product_id());
+            $qty = max(1, (int) $item->get_quantity());
+            $unit_price = (float) $order->get_item_total($item, false, false);
+            $ids[] = $cid;
+            $contents[] = array(
+                'id'         => $cid,
+                'quantity'   => $qty,
+                'item_price' => $unit_price,
+            );
             $items[] = array(
-                'item_id'   => (string) ($prod ? ($prod->get_sku() ?: $prod->get_id()) : $item->get_product_id()),
+                'item_id'   => $cid,
                 'item_name' => $item->get_name(),
-                'quantity'  => (int) $item->get_quantity(),
-                'price'     => (float) $order->get_item_total($item, false, false),
+                'quantity'  => $qty,
+                'price'     => $unit_price,
             );
         }
 
@@ -1224,10 +1263,13 @@ class Pytracking_WooCommerce {
             $source_obj['referrer'] = $ref_url;
         }
         $custom_data = array(
-            'order_id' => (string) $order->get_order_number(),
-            'value'    => (float) $order->get_total(),
-            'currency' => $order->get_currency(),
-            'items'    => $items,
+            'order_id'     => (string) $order->get_order_number(),
+            'value'        => (float) $order->get_total(),
+            'currency'     => $order->get_currency(),
+            'content_ids'  => $ids,
+            'content_type' => 'product',
+            'contents'     => $contents,
+            'items'        => $items,
         );
         if ($ch && $ch !== 'Direct') {
             $custom_data['traffic_source'] = $ch;
