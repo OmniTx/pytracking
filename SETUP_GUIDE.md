@@ -105,12 +105,36 @@ Log in to your pytracking dashboard (`/admin`):
    - **Browser Write Key (`wk_...`):** paste your browser key
    - **Stealth Endpoints:** checked (`/m/sdk.js` & `/c/ev`)
    - **GTM & Pixel Deduplication:** check both **Push events with `pt_event_id` to `window.dataLayer`** and **Automatically pass matching `eventID` to `fbq()`**
+   - **Catalog Content ID:** select **WooCommerce Product ID** *(default — matches CTX Feed defaults)* or **Product SKU** *(if your catalog uses SKUs as `id`)*
    - **Meta Pixel ID:** paste your Pixel ID (leave blank only if you load Meta Pixel via GTM instead)
    - **GTM Container ID:** paste `GTM-XXXXXXX` *(leave blank if GTM4WP loads it — never load the same GTM container twice)*
    - **Server Key (`sk_...`) & Server Signing Secret:** paste both so confirmed orders always fire `purchase` server-side from PHP
    - Click **Save pytracking Settings**.
-3. **Deactivate conflicting plugins:** Remove/deactivate **PixelYourSite**, **Stape Conversion Tracking**, **GTM4WP** (if pytracking loads GTM), and **Meta for WooCommerce** (if not required for Meta Shop catalog sync).
+3. **Deactivate conflicting plugins:** Remove/deactivate **PixelYourSite**, **Stape Conversion Tracking**, **GTM4WP** (if pytracking loads GTM), and **Meta for WooCommerce** (if using **CTX Feed** for Meta Catalog sync).
 4. **Purge caches:** Click **LiteSpeed Cache → Purge All** in WordPress and **Purge Everything** in Cloudflare so visitors immediately receive the updated head/footer scripts.
+
+---
+
+## Step 5b: Meta Product Catalog Sync with CTX Feed (Dynamic Ads)
+
+If you deactivated **Meta for WooCommerce** to avoid duplicate `Partner integration` events, sync your catalog cleanly with **CTX Feed**:
+
+1. **In WordPress → CTX Feed → Make Feed:**
+   - **Country:** your store country (sets currency rules)
+   - **Template:** `Facebook Catalog / Instagram`
+   - **File Type:** `XML` (e.g. `meta.xml`), **Include Variations:** `All Variations`, **Update Interval:** `Every 24 Hours`
+   - **Key field mappings in Config:**
+     - `Product Id [id]` → `Product Id` *(keep synced with **WooCommerce → pytracking → Catalog Content ID = WooCommerce Product ID**; if you map `id` → `Product SKU`, switch `pytracking` to `Product SKU` too)*.
+     - `Regular Price [price]` → `Regular Price` (Output: `Price`, with currency suffix e.g. `BDT`).
+     - `Sale Price [sale_price]` → `Sale Price` *(not generic `Price`, so non-discounted items don't duplicate sale prices)*.
+     - `Condition [condition]` → `new`.
+     - `Manufacturer [brand]` → WooCommerce Brand attribute (or `Text` with your store brand name if any product has no brand set).
+   - Click **Save & generate**, turn **Auto Update** ON, and copy the generated XML feed URL.
+2. **In Meta Commerce Manager (`https://business.facebook.com/commerce`):**
+   - Create or open your Catalog → **Catalog → Data sources → Add items → Data feed → Use a URL**.
+   - Paste your **CTX Feed XML URL**, set the default currency, choose daily sync, and upload.
+   - Open **Catalog → Events** (Event Sources) and link your Meta Pixel/Dataset ID.
+   - Verify any item's **Content ID** in **Catalog → Products** matches `content_ids` in **pytracking → Events**; note Meta's **Catalog match rate** chart updates roughly once every 24 hours.
 
 ---
 

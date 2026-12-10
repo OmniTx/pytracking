@@ -194,13 +194,22 @@ A ready-to-install single-file WordPress plugin lives at
 `integrations/woocommerce/pytracking-woocommerce.php` (also downloadable directly
 from **Admin -> Sources & SDK -> WooCommerce & GTM**):
 
-- Tracks `page_view`, `view_item`, `add_to_cart` (including AJAX), `checkout`,
-  and `purchase` with deterministic `event_id` (`wc-<order_id>`).
-- SHA-256 hashes billing email, phone, first name, and last name before sending.
-- Syncs `pt_event_id` to GTM `dataLayer` and passes `{eventID}` to `fbq()` when
-  Meta Pixel is present so browser + server events deduplicate cleanly.
+- Tracks `page_view`, `view_item`, `add_to_cart` (including AJAX shop-grid fragments),
+  `checkout`, and `purchase` with deterministic `event_id` (`wc-<order_id>`).
+- Matches **WooCommerce Product ID** by default (or optional **Product SKU**)
+  across `content_ids` / `contents` so **CTX Feed** Facebook & Google Catalog
+  feeds stay in sync for Meta Advantage+ Catalog Ads.
+- SHA-256 hashes billing email, phone, first name, and last name before sending,
+  and enriches **Order Attribution & Insights** inside WooCommerce Edit Order
+  (Paid Ads, Organic Google/App Search, AI Assistants, Social, UTMs, Click IDs).
+- Syncs `pt_event_id` + `pt_ga4_event` to GTM `dataLayer` (export starter
+  `pytracking-gtm-container.json` from **Admin -> Sources & SDK**) and passes
+  `{eventID}` to `fbq()` so browser + server events deduplicate cleanly.
 - Supports direct server-to-server order completion hooks and/or WooCommerce
   webhooks (`/api/v2/wh/woocommerce?wk=sk_...`).
+
+See [`SETUP_GUIDE.md`](SETUP_GUIDE.md) for full Meta Pixel/CAPI, GA4, GTM,
+Cloudflare Google Tag Gateway, and **CTX Feed → Meta Catalog** instructions.
 
 ## Admin UI
 
