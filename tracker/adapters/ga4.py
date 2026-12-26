@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """GA4 Measurement Protocol adapter."""
 
+import time
 import urllib.parse
 
 from .base import (
@@ -9,6 +10,7 @@ from .base import (
     client_user_agent,
     consent_denied,
     custom_data,
+    event_time,
     post_json,
     source,
     user_data,
@@ -46,16 +48,10 @@ class GA4Adapter(Adapter):
         if consent_denied(event, "analytics_storage"):
             return None
         data = user_data(event)
-        # GA4 keys everything on a client_id. A first-party identity cookie is
-        # the best source; fall back to the Meta browser id, then the event id,
-        # so repeats stay consistent.
-        client_id = (
-            data.get("ga_client_id")
-            or data.get("client_id")
-            or event.get("client_id")
-            or data.get("fbp")
-            or event["event_id"]
-        )
+        # Never use fbp/event_id as GA client_id: that fragments users.
+        client_id = data.get("ga_client_id") or data.get("client_id") or event.get("client_id")
+        if not client_id:
+            return None
         raw_custom = custom_data(event)
         params = {k: v for k, v in raw_custom.items() if k not in _META_ONLY_PARAMS}
         if "order_id" in raw_custom and "transaction_id" not in params:
@@ -87,6 +83,10 @@ class GA4Adapter(Adapter):
         if src.get("referrer") and "page_referrer" not in params:
             params["page_referrer"] = src["referrer"]
         params["event_id"] = event["event_id"]
+        for dst, srcs in (("shipping", ("shipping", "shipping_total")), ("tax", ("tax", "tax_total")), ("coupon", ("coupon", "coupon_code"))):
+            if dst not in params:
+                for src in srcs:
+                    if raw_custom.get(src) is not None: params[dst] = raw_custom[src]; break
         if data.get("ga_session_id"):
             try:
                 params.setdefault("session_id", int(data["ga_session_id"]))
@@ -103,14 +103,17 @@ class GA4Adapter(Adapter):
 
         event_name = GA4_EVENT_NAMES.get(event["name"], event["name"])
         item = {"name": event_name, "params": params}
+        ts = event_time(event)
+        if ts and abs(int(time.time()) - ts) <= 72 * 3600:
+            item["timestamp_micros"] = ts * 1000000
         # Measurement Protocol accepts an IP override per event.
         ip = client_ip(event)
         if ip:
             params["ip_override"] = ip
-        return {
-            "client_id": client_id,
-            "events": [item],
-        }
+        out = {"client_id": str(client_id), "events": [item]}
+        uid = data.get("user_id") or data.get("external_id") or raw_custom.get("user_id")
+        if uid: out["user_id"] = str(uid)
+        return out
 
     def send(self, payload):
         return post_json(self.endpoint(), payload, timeout=self.timeout)

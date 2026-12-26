@@ -696,7 +696,7 @@ class Pytracking_WooCommerce {
             'woocommerce',
             'pytracking',
             'pytracking',
-            'manage_woocommerce',
+            'manage_options',
             'pytracking-wc',
             array($this, 'render_settings_page')
         );
@@ -718,13 +718,16 @@ class Pytracking_WooCommerce {
         $out['meta_pixel_id'] = preg_replace('/[^0-9]/', '', isset($input['meta_pixel_id']) ? (string) $input['meta_pixel_id'] : '');
         $raw_gtm = strtoupper(preg_replace('/[^A-Za-z0-9-]/', '', isset($input['gtm_id']) ? (string) $input['gtm_id'] : ''));
         $out['gtm_id'] = preg_match('/^GTM-[A-Z0-9]+$/', $raw_gtm) ? $raw_gtm : '';
-        $out['server_key']    = sanitize_text_field(isset($input['server_key']) ? $input['server_key'] : '');
-        $out['server_secret'] = sanitize_text_field(isset($input['server_secret']) ? $input['server_secret'] : '');
+        $existing = self::settings();
+        $new_key = sanitize_text_field(isset($input['server_key']) ? $input['server_key'] : '');
+        $new_secret = sanitize_text_field(isset($input['server_secret']) ? $input['server_secret'] : '');
+        $out['server_key'] = $new_key !== '' ? $new_key : $existing['server_key'];
+        $out['server_secret'] = $new_secret !== '' ? $new_secret : $existing['server_secret'];
         return $out;
     }
 
     public function render_settings_page() {
-        if (!current_user_can('manage_woocommerce')) {
+        if (!current_user_can('manage_options')) {
             return;
         }
         $s = self::settings();
@@ -788,14 +791,14 @@ class Pytracking_WooCommerce {
                     <tr>
                         <th scope="row"><label for="pt_sk">Server Key (<code>sk_...</code>, optional)</label></th>
                         <td>
-                            <input id="pt_sk" type="text" class="regular-text" name="<?php echo esc_attr(self::OPTION_KEY); ?>[server_key]" value="<?php echo esc_attr($s['server_key']); ?>" placeholder="sk_...">
+                            <input id="pt_sk" type="password" class="regular-text" name="<?php echo esc_attr(self::OPTION_KEY); ?>[server_key]" value="" placeholder="<?php echo !empty($s['server_key']) ? 'Saved - leave blank to keep' : 'sk_...'; ?>" autocomplete="off">
                             <p class="description">Optional: also sends purchases directly from PHP on payment completion (deduplicated with Thank You page using <code>wc-&lt;order_id&gt;</code>).</p>
                         </td>
                     </tr>
                     <tr>
                         <th scope="row"><label for="pt_sec">Server Signing Secret (optional)</label></th>
                         <td>
-                            <input id="pt_sec" type="password" class="regular-text" name="<?php echo esc_attr(self::OPTION_KEY); ?>[server_secret]" value="<?php echo esc_attr($s['server_secret']); ?>" autocomplete="off">
+                            <input id="pt_sec" type="password" class="regular-text" name="<?php echo esc_attr(self::OPTION_KEY); ?>[server_secret]" value="" placeholder="<?php echo !empty($s['server_secret']) ? 'Saved - leave blank to keep' : ''; ?>" autocomplete="off">
                         </td>
                     </tr>
                 </table>
@@ -829,14 +832,14 @@ class Pytracking_WooCommerce {
     private function order_user_data($order) {
         $data = array();
         if ($order->get_billing_email()) $data['em'] = $this->sha256_norm($order->get_billing_email());
-        if ($order->get_billing_phone()) $data['ph'] = $this->sha256_norm($order->get_billing_phone(), true);
+        if ($order->get_billing_phone()) $data['ph'] = $this->sha256_norm($order->get_billing_phone(), true, $order->get_billing_country());
         if ($order->get_billing_first_name()) $data['fn'] = $this->sha256_norm($order->get_billing_first_name());
         if ($order->get_billing_last_name()) $data['ln'] = $this->sha256_norm($order->get_billing_last_name());
-        if ($order->get_billing_country()) $data['country'] = strtolower($order->get_billing_country());
-        if ($order->get_billing_state()) $data['st'] = strtolower($order->get_billing_state());
-        if ($order->get_billing_city()) $data['ct'] = strtolower($order->get_billing_city());
-        if ($order->get_billing_postcode()) $data['zp'] = strtolower($order->get_billing_postcode());
-        if ($order->get_customer_id()) $data['external_id'] = (string) $order->get_customer_id();
+        if ($order->get_billing_country()) $data['country'] = $this->sha256_norm($order->get_billing_country(), false, '', true);
+        if ($order->get_billing_state()) $data['st'] = $this->sha256_norm($order->get_billing_state(), false, '', true);
+        if ($order->get_billing_city()) $data['ct'] = $this->sha256_norm($order->get_billing_city(), false, '', true);
+        if ($order->get_billing_postcode()) $data['zp'] = $this->sha256_norm($order->get_billing_postcode(), false, '', true);
+        if ($order->get_customer_id()) $data['external_id'] = $this->sha256_norm((string) $order->get_customer_id());
         return $data;
     }
 
@@ -979,22 +982,27 @@ class Pytracking_WooCommerce {
         <?php
     }
 
-    private function sha256_norm($val, $is_phone = false) {
+    private function sha256_norm($val, $is_phone = false, $country = '', $geo = false) {
         $val = trim((string) $val);
-        if ($val === '') {
-            return '';
-        }
+        if ($val === '') return '';
+        if (preg_match('/^[0-9a-f]{64}$/i', $val)) return strtolower($val);
         if ($is_phone) {
-            $prefix = (strpos($val, '+') === 0) ? '+' : '';
             $digits = preg_replace('/[^0-9]/', '', $val);
-            if ($digits === '') {
-                return '';
+            if ($digits === '') return '';
+            if (strlen($digits) === 11 && strpos($digits, '01') === 0 && (strtoupper((string)$country) === 'BD' || $country === '')) {
+                $digits = '880' . substr($digits, 1);
+            } else {
+                $digits = ltrim($digits, '0');
             }
-            $val = $prefix . $digits;
-        } else {
+            $val = $digits;
+        } elseif ($geo) {
+            $val = preg_replace('/[^a-z0-9]/', '', strtolower($val));
+        } elseif (strpos($val, '@') !== false) {
             $val = strtolower($val);
+        } else {
+            $val = preg_replace('/\s+/', ' ', trim(preg_replace('/[^\p{L}\p{N} ]/u', '', strtolower($val))));
         }
-        return hash('sha256', $val);
+        return $val === '' ? '' : hash('sha256', $val);
     }
 
     public function render_footer_events() {
@@ -1085,10 +1093,14 @@ class Pytracking_WooCommerce {
                     'contents'    => $contents,
                     'num_items'   => $num_items,
                     'items'       => $items,
+                    'shipping'    => (float) $order->get_shipping_total(),
+                    'tax'         => (float) $order->get_total_tax(),
+                    'coupon'      => implode(',', $order->get_coupon_codes()),
+                    'user_id'     => $order->get_customer_id() ? (string) $order->get_customer_id() : '',
                 ), $this->order_user_data($order));
 
                 $events_to_fire[] = array('name' => 'purchase', 'meta' => 'Purchase', 'props' => $props);
-            } elseif (function_exists('is_checkout') && is_checkout() && WC()->cart) {
+            } elseif (function_exists('is_checkout') && is_checkout() && !(function_exists('is_order_received_page') && is_order_received_page()) && !(function_exists('is_checkout_pay_page') && is_checkout_pay_page()) && WC()->cart && !WC()->cart->is_empty()) {
             $items = array();
             $ids = array();
             $num_items = 0;
@@ -1270,6 +1282,10 @@ class Pytracking_WooCommerce {
             'content_type' => 'product',
             'contents'     => $contents,
             'items'        => $items,
+            'shipping'     => (float) $order->get_shipping_total(),
+            'tax'          => (float) $order->get_total_tax(),
+            'coupon'       => implode(',', $order->get_coupon_codes()),
+            'user_id'      => $order->get_customer_id() ? (string) $order->get_customer_id() : '',
         );
         if ($ch && $ch !== 'Direct') {
             $custom_data['traffic_source'] = $ch;
@@ -1294,9 +1310,9 @@ class Pytracking_WooCommerce {
         $sig = hash_hmac('sha256', $ts . '.' . $payload, $s['server_secret']);
         $endpoint = $s['server_url'] . (!empty($s['stealth_mode']) ? '/c/ev' : '/api/v2/ev');
 
-        wp_remote_post($endpoint, array(
-            'timeout'  => 4,
-            'blocking' => false,
+        $response = wp_remote_post($endpoint, array(
+            'timeout'  => 5,
+            'blocking' => true,
             'headers'  => array(
                 'Content-Type'   => 'application/json',
                 'X-PT-Timestamp' => $ts,
@@ -1304,6 +1320,9 @@ class Pytracking_WooCommerce {
             ),
             'body' => $payload,
         ));
+        if (is_wp_error($response)) return;
+        $code = (int) wp_remote_retrieve_response_code($response);
+        if ($code < 200 || $code >= 300) return;
         $order->update_meta_data('_pytracking_sent', 1);
         $order->save_meta_data();
     }

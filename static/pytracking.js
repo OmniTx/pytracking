@@ -52,14 +52,19 @@
   }
 
   function normalizeText(v) {
-    return String(v).trim().toLowerCase();
+    return String(v).trim().toLowerCase().replace(/\s+/g, " ");
   }
-
+  function normalizeName(v) {
+    return normalizeText(v).replace(/[^\p{L}\p{N} ]/gu, "").replace(/\s+/g, " ").trim();
+  }
+  function normalizeGeo(v) {
+    return normalizeText(v).replace(/[^a-z0-9]/g, "");
+  }
   function normalizePhone(v) {
-    var raw = String(v).trim();
-    var digits = raw.replace(/[^0-9]/g, "");
+    var digits = String(v).replace(/[^0-9]/g, "");
     if (!digits) return "";
-    return (raw.charAt(0) === "+" ? "+" : "") + digits;
+    if (digits.length === 11 && digits.indexOf("01") === 0) return "880" + digits.slice(1);
+    return digits.replace(/^0+/, "");
   }
 
   function sha256(value) {
@@ -90,7 +95,7 @@
 
   var USER_KEYS = {
     email: 1, em: 1, phone: 1, ph: 1, first_name: 1, fn: 1, last_name: 1, ln: 1,
-    country: 1, city: 1, ct: 1, state: 1, st: 1, zip: 1, zp: 1, external_id: 1, event_id: 1
+    country: 1, city: 1, ct: 1, state: 1, st: 1, zip: 1, zp: 1, external_id: 1, user_id: 1, event_id: 1
   };
 
   function basePayload(name, props) {
@@ -126,7 +131,7 @@
     if (props.city || props.ct) userData.ct = clip(String(props.city || props.ct).toLowerCase(), 64);
     if (props.state || props.st) userData.st = clip(String(props.state || props.st).toLowerCase(), 64);
     if (props.zip || props.zp) userData.zp = clip(String(props.zip || props.zp).toLowerCase(), 32);
-    if (props.external_id) userData.external_id = clip(props.external_id, 128);
+    if (props.external_id || props.user_id) userData.external_id = clip(props.external_id || props.user_id, 128);
 
     var custom = {};
     for (var key in props) {
@@ -216,12 +221,24 @@
       window.dataLayer.push({ ecommerce: null });
     }
     var ga4Name = name === "checkout" ? "begin_checkout" : name;
-    window.dataLayer.push({
+    var custom = payload.custom_data || {};
+    var entry = {
       event: "pt_" + name,
       pt_event_id: payload.event_id,
       pt_ga4_event: ga4Name,
+      pt_value: custom.value,
+      pt_currency: custom.currency,
+      pt_items: custom.items,
+      pt_transaction_id: custom.transaction_id || custom.order_id,
+      pt_user_id: custom.user_id || (payload.user_data && payload.user_data.external_id),
       ecommerce: payload.custom_data
-    });
+    };
+    window.dataLayer.push(entry);
+    if (name === "checkout") {
+      var alias = {}; for (var k in entry) alias[k] = entry[k];
+      alias.event = "pt_begin_checkout";
+      window.dataLayer.push(alias);
+    }
   }
 
   function hashField(jobs, rawVal, normalizer, target, key) {
@@ -250,8 +267,11 @@
     var jobs = [];
     hashField(jobs, built.email, normalizeText, payload.user_data, "em");
     hashField(jobs, built.phone, normalizePhone, payload.user_data, "ph");
-    hashField(jobs, built.fn, normalizeText, payload.user_data, "fn");
-    hashField(jobs, built.ln, normalizeText, payload.user_data, "ln");
+    hashField(jobs, built.fn, normalizeName, payload.user_data, "fn");
+    hashField(jobs, built.ln, normalizeName, payload.user_data, "ln");
+    ["country", "ct", "st", "zp", "external_id"].forEach(function (key) {
+      if (payload.user_data[key]) hashField(jobs, payload.user_data[key], key === "external_id" ? normalizeText : normalizeGeo, payload.user_data, key);
+    });
 
     if (!jobs.length) enqueue(payload);
     else Promise.all(jobs).then(function () { enqueue(payload); });

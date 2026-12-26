@@ -6,6 +6,7 @@ Each adapter is pointed at a local fake HTTP server (stdlib http.server), so
 beyond 127.0.0.1.
 """
 
+import hashlib
 import json
 import os
 import sys
@@ -40,6 +41,7 @@ def make_event(name="purchase", **overrides):
                 "fbp": "fb.1.111",
                 "fbc": "fb.1.222",
                 "client_user_agent": "unit-test-agent",
+                "client_id": "pt-stable-1",
             },
             "custom_data": {"value": 49.99, "currency": "USD"},
             "source": {"url": "https://shop.example/p/1"},
@@ -136,6 +138,19 @@ class MetaAdapterTests(unittest.TestCase):
         self.assertNotIn("unexpected", payload["data"][0]["user_data"])
         self.assertEqual(payload["data"][0]["user_data"]["em"], "a" * 64)
 
+    def test_map_normalizes_bd_phone_zp_and_hashes_geo(self):
+        for phone in ("01712-290350", "+8801712-290350", "8801712290350"):
+            event = make_event(); ud = event["payload"]["user_data"]
+            ud.update({"ph": phone, "zp": "1205", "country": "BD", "ct": "Dhaka", "external_id": "42", "fn": " Md.  Imran "})
+            out = self.make("http://127.0.0.1:1/").map(event)["data"][0]["user_data"]
+            self.assertEqual(out["ph"], hashlib.sha256(b"8801712290350").hexdigest())
+            self.assertEqual(out["zip"], hashlib.sha256(b"1205").hexdigest())
+            self.assertEqual(out["country"], hashlib.sha256(b"bd").hexdigest())
+            self.assertEqual(out["ct"], hashlib.sha256(b"dhaka").hexdigest())
+            self.assertEqual(out["external_id"], hashlib.sha256(b"42").hexdigest())
+            self.assertEqual(out["fn"], hashlib.sha256("md imran".encode()).hexdigest())
+            self.assertNotIn("zp", out)
+
     def test_send_posts_body_with_access_token(self):
         with HTTPServerFixture('{"events_received":1}', 200) as server:
             status, body, verdict = self.make(server.url).deliver(make_event())
@@ -192,17 +207,27 @@ class GA4AdapterTests(unittest.TestCase):
         return self._Local({"measurement_id": "G-TEST",
                             "api_secret": "secret-value"}, url)
 
-    def test_map_uses_fbp_as_client_id(self):
+    def test_map_uses_stable_client_id_not_fbp(self):
         payload = self.make("http://127.0.0.1:1/").map(make_event())
-        self.assertEqual(payload["client_id"], "fb.1.111")
+        self.assertEqual(payload["client_id"], "pt-stable-1")
         self.assertEqual(payload["events"][0]["name"], "purchase")
         self.assertEqual(payload["events"][0]["params"]["event_id"], "evt-1")
 
-    def test_map_falls_back_to_event_id(self):
+    def test_map_suppresses_without_stable_client_id(self):
         event = make_event()
-        del event["payload"]["user_data"]["fbp"]
-        self.assertEqual(self.make("http://127.0.0.1:1/").map(event)["client_id"],
-                         "evt-1")
+        del event["payload"]["user_data"]["client_id"]
+        self.assertIsNone(self.make("http://127.0.0.1:1/").map(event))
+
+    def test_map_adds_timestamp_user_shipping_tax_coupon(self):
+        import time
+        event = make_event(); event["payload"]["event_time"] = int(time.time())
+        event["payload"]["user_data"]["external_id"] = "42"
+        event["payload"]["custom_data"].update({"shipping_total": 60, "tax_total": 5, "coupon_code": "EID"})
+        payload = self.make("http://127.0.0.1:1/").map(event)
+        self.assertEqual(payload["user_id"], "42")
+        self.assertIn("timestamp_micros", payload["events"][0])
+        params = payload["events"][0]["params"]
+        self.assertEqual((params["shipping"], params["tax"], params["coupon"]), (60, 5, "EID"))
 
     def test_map_normalizes_checkout_and_woocommerce_ecommerce_for_ga4(self):
         ev = make_event("checkout")

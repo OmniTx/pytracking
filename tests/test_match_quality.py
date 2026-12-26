@@ -35,7 +35,7 @@ def _event(**overrides):
         "received_at": None,
         "received_at_unix": 1730000000,
         "payload": {
-            "user_data": {"em": "a" * 64},
+            "user_data": {"em": "a" * 64, "client_id": "pt-stable-1"},
             "custom_data": {"value": 49.99, "currency": "USD"},
             "source": {"url": "https://shop.example.com/thanks"},
         },
@@ -358,7 +358,7 @@ class StoredEventPathTests(unittest.TestCase):
         "ord-1042",
         "purchase",
         None,
-        '{"user_data":{"em":"' + "a" * 64 + '"},"custom_data":'
+        '{"user_data":{"em":"' + "a" * 64 + '","client_id":"pt-stable-1"},"custom_data":'
         '{"value":49.99,"currency":"USD"},'
         '"source":{"url":"https://example.com/thanks"}}',
         "Mozilla/5.0 (iPhone)",

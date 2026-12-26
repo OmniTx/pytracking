@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Meta Conversions API adapter."""
 
+import hashlib
 import json
+import re
 
 from .base import (
     DEAD,
@@ -28,6 +30,26 @@ _META_USER_FIELDS = ("em", "ph", "fbp", "fbc", "client_user_agent", "country",
 #: code in the body, so status alone would dead-letter a retryable failure.
 #: 1 unknown, 2 service unavailable, 4/17/32/341/613/80004 rate limits.
 _RETRYABLE_CODES = frozenset([1, 2, 4, 17, 32, 341, 613, 80004])
+_HEX64 = re.compile(r"^[0-9a-f]{64}$", re.I)
+_HASH_FIELDS = ("em", "ph", "country", "zip", "fn", "ln", "ct", "st", "external_id")
+
+def _norm_phone(v):
+    d = re.sub(r"\D", "", str(v))
+    if len(d) == 11 and d.startswith("01"):
+        return "880" + d[1:]
+    return d.lstrip("0")
+
+def _norm(v, field):
+    s = str(v).strip().lower()
+    if field == "ph": return _norm_phone(s)
+    if field in ("fn", "ln"): return re.sub(r"\s+", " ", re.sub(r"[^\w ]", "", s, flags=re.UNICODE)).strip()
+    if field in ("country", "ct", "st", "zip"): return re.sub(r"[^a-z0-9]", "", s)
+    return re.sub(r"\s+", " ", s)
+
+def _hashed(v, field):
+    if isinstance(v, str) and _HEX64.match(v): return v.lower()
+    n = _norm(v, field)
+    return hashlib.sha256(n.encode()).hexdigest() if n else None
 
 
 class MetaAdapter(Adapter):
@@ -52,11 +74,13 @@ class MetaAdapter(Adapter):
         # so every path into map() is covered.
         if consent_denied(event, "ad_user_data"):
             return None
-        forwarded = {
-            key: data[key]
-            for key in _META_USER_FIELDS
-            if data.get(key)
-        }
+        data = dict(data)
+        if data.get("zp") and not data.get("zip"): data["zip"] = data["zp"]
+        forwarded = {}
+        for key in _META_USER_FIELDS:
+            if not data.get(key): continue
+            forwarded[key] = _hashed(data[key], key) if key in _HASH_FIELDS else data[key]
+        forwarded = {k: v for k, v in forwarded.items() if v}
         # Fill the match keys that the request carries but the payload does
         # not, without overwriting anything the page supplied.
         if not forwarded.get("client_user_agent"):
