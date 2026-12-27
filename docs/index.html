@@ -1,0 +1,116 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>pytracking docs</title><meta name="description" content="Self-hosted first-party server-side tracking for WooCommerce: Meta CAPI, GA4, GTM, COD delivered purchase.">
+<style>
+:root{--bg:#f7f7f8;--card:#fff;--text:#17171c;--muted:#6b7280;--line:#e6e6ea;--accent:#5e6ad2;--code:#f3f4f6}
+@media(prefers-color-scheme:dark){:root{--bg:#0f0f12;--card:#17171c;--text:#f4f4f5;--muted:#a1a1aa;--line:#26262e;--code:#1f1f26}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.65 Inter,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{position:sticky;top:0;backdrop-filter:blur(12px);background:color-mix(in srgb,var(--bg) 82%,transparent);border-bottom:1px solid var(--line);z-index:5}
+.bar{max-width:1180px;margin:auto;padding:14px 20px;display:flex;gap:16px;align-items:center}.logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#5e6ad2,#8b5cf6)}
+.bar b{font-size:18px}.bar span{color:var(--muted)}#q{margin-left:auto;padding:9px 14px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--text);min-width:min(320px,45vw)}
+.wrap{max-width:1180px;margin:auto;padding:28px 20px 70px;display:grid;grid-template-columns:230px 1fr;gap:34px}
+nav{position:sticky;top:82px;align-self:start}nav a{display:block;color:var(--muted);text-decoration:none;padding:6px 10px;border-radius:8px}nav a:hover{background:var(--card);color:var(--text)}
+section{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:26px;margin-bottom:20px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+h1{font-size:42px;line-height:1.1;letter-spacing:-.03em;margin:8px 0}h2{letter-spacing:-.02em;margin-top:0}h3{margin-bottom:6px}
+p,li{color:var(--muted)}strong{color:var(--text)}a{color:var(--accent)}code{background:var(--code);padding:2px 6px;border-radius:6px;font-size:.9em}
+pre{background:var(--code);padding:16px;border-radius:12px;overflow:auto}pre code{background:none;padding:0}
+.pill{display:inline-block;background:#e0e3ff;color:#3730a3;border-radius:999px;padding:3px 10px;font-size:13px;font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}.tile{border:1px solid var(--line);border-radius:14px;padding:16px}.tile b{display:block;margin-bottom:5px}
+.warn{border-left:4px solid #f59e0b;padding:10px 14px;background:color-mix(in srgb,#f59e0b 9%,var(--card));border-radius:0 12px 12px 0}
+.ok{border-left:4px solid #22c55e;padding:10px 14px;background:color-mix(in srgb,#22c55e 9%,var(--card));border-radius:0 12px 12px 0}
+table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid var(--line);padding:9px;text-align:left}td{color:var(--muted)}
+@media(max-width:820px){.wrap{grid-template-columns:1fr}nav{position:static;display:flex;flex-wrap:wrap}h1{font-size:32px}}
+</style></head><body>
+<header><div class="bar"><div class="logo"></div><b>pytracking</b><span>docs</span><input id="q" type="search" placeholder="Search docs…  ( / )"></div></header>
+<div class="wrap"><nav id="nav"></nav><main id="main">
+<section data-title="Overview"><span class="pill">Self-hosted · first-party · no per-event bill</span>
+<h1>Server-side tracking you own.</h1><p>pytracking captures browser and server events on your own domain and forwards them to Meta Conversions API, GA4 Measurement Protocol, TikTok, Google Ads, Pinterest, Snapchat, LinkedIn, Klaviyo, and custom HTTP templates. Built for cPanel Python hosting and WooCommerce, especially cash-on-delivery stores.</p>
+<div class="grid"><div class="tile"><b>Dedupe proven</b>Browser + server share one <code>event_id</code>. Purchase fires once, even on order-received reloads.</div>
+<div class="tile"><b>COD truth</b><code>purchase</code> at order for learning, <code>delivered_purchase</code> on Completed for real revenue.</div>
+<div class="tile"><b>EMQ identity</b>Persistent <code>_pt_id</code> external_id, known email/phone hashes, fbclid to fbc, geo, IP, user agent.</div>
+<div class="tile"><b>Catalog aligned</b>Content IDs match your feed: Woo product ID or SKU, one setting everywhere.</div></div></section>
+
+<section data-title="Quick start"><h2>Quick start</h2><ol>
+<li>Install pytracking (cPanel guide below, or <code>python install.py</code> on a VPS).</li>
+<li>Open <code>/admin</code>, create super-admin, tenant, key pair (<code>wk_</code> + <code>sk_</code>), allowed origin.</li>
+<li>Add destinations: Meta pixel + CAPI token, GA4 measurement ID + API secret.</li>
+<li>Install WooCommerce integration, paste server URL, keys, pixel ID, GTM ID.</li>
+<li>Verify with Meta Test Events before removing test code. See Verification.</li></ol>
+<pre><code>git clone https://github.com/OmniTx/pytracking.git
+cd pytracking
+python install.py</code></pre></section>
+
+<section data-title="Install on cPanel"><h2>Install on cPanel</h2><ol>
+<li>Create MySQL database and user.</li><li>Git Version Control: clone repo to <code>repositories/pytracking</code>.</li>
+<li>Setup Python App: root <code>repositories/pytracking</code>, startup <code>passenger_wsgi.py</code>, entry <code>application</code>.</li>
+<li>Run <code>genkeys.py</code>, set DB and secret environment variables, run <code>install_deps.py</code>.</li>
+<li>Run <code>db/run_migration.py</code>. Open <code>/admin</code>.</li>
+<li>Cron: <code>forwarder.py</code> every minute, <code>purge.py</code> daily.</li></ol>
+<p>Full detail, upgrades, backups: <a href="../INSTALL.md">INSTALL.md</a>. Upgrading: pull in cPanel Git, restart Python app. WooCommerce snippet updates: replace the whole snippet from GitHub, never piecemeal-edit live code.</p></section>
+
+<section data-title="WooCommerce setup"><h2>WooCommerce setup</h2><p>Download the single-file integration from <strong>Admin → Sources &amp; SDK</strong>, install as plugin or Code Snippet. In <strong>WooCommerce → pytracking</strong> set server URL, browser/server keys, stealth endpoints, Meta pixel ID, GTM container ID, catalog content ID mode.</p>
+<div class="warn"><strong>One sender only.</strong> Deactivate PixelYourSite, Stape, Meta for WooCommerce, and duplicate GTM loaders. Two senders means duplicate events no dedupe can save.</div>
+<p>Events: <code>page_view</code>, <code>view_item</code>, <code>add_to_cart</code> (including AJAX grid), <code>checkout</code>/<code>begin_checkout</code>, <code>purchase</code>, <code>delivered_purchase</code>. Purchase <code>event_id</code> is <code>wc-&lt;order_id&gt;</code>; delivered is <code>wc-&lt;order_id&gt;-delivered</code>.</p></section>
+
+<section data-title="Meta CAPI"><h2>Meta Pixel + Conversions API</h2><ol>
+<li>Events Manager: copy dataset/pixel ID, generate CAPI access token.</li>
+<li>pytracking → Destinations → meta: pixel ID, API version, token, test event code while testing.</li>
+<li>Verify domain in Business Settings, add meta tag to site head.</li>
+<li>Link catalog, confirm content IDs match feed IDs, watch catalog match rate.</li>
+<li>Remove test event code for live data.</li></ol>
+<p>Browser pixel and server CAPI send the same <code>event_id</code>; Meta keeps one. Server purchase is guarded once-only in order meta, so reloads, new tabs, and sessions cannot refire it.</p></section>
+
+<section data-title="COD hybrid"><h2>Cash on delivery: hybrid model</h2>
+<p>An order placed is not money received. Fake, cancelled, and returned orders pollute Purchase. Waiting for delivery starves Meta learning. Hybrid solves both:</p>
+<table><tr><th>Event</th><th>When</th><th>Use</th></tr>
+<tr><td><code>purchase</code></td><td>Order placed (Processing)</td><td>Optimize ads now, fast learning</td></tr>
+<tr><td><code>delivered_purchase</code></td><td>Order Completed</td><td>Truth, COD success rate, later optimization</td></tr></table>
+<div class="ok"><strong>Workflow discipline:</strong> mark Completed only when delivered and cash collected. Cancel fakes fast. When delivered volume is steady (about 50+/week), switch optimization to a delivered_purchase custom conversion.</div></section>
+
+<section data-title="EMQ identity"><h2>Event Match Quality</h2><p>Anonymous PageView will always score lower than Purchase. pytracking raises the floor:</p><ul>
+<li>Persistent first-party <code>_pt_id</code> cookie sent as <code>external_id</code> on every event.</li>
+<li>After checkout or login, hashed email/phone are remembered locally and attached to later anonymous events.</li>
+<li><code>fbclid</code> is stored on the order and passed server-side so <code>fbc</code> is derived even without the cookie.</li>
+<li>Geo city/state/country, IP, user agent, fbp/fbc on server events.</li></ul>
+<p>Realistic target: ViewContent/AddToCart around 5.5–6.5, Purchase 7.5+. Judge EMQ over 7 days of real traffic, not one test order.</p></section>
+
+<section data-title="GA4 and GTM"><h2>GA4 and GTM</h2><p>Recommended split: GTM sends browser GA4 events, pytracking sends server <code>purchase</code> only (GA4 destination event filter <code>purchase</code>). Zero duplicates, adblock-proof revenue.</p>
+<p>Download starter container from <strong>Admin → Sources &amp; SDK</strong>: GA4 config + event tags, <code>pt_*</code> triggers including <code>pt_begin_checkout</code>, dataLayer variables. Import with Merge, never Overwrite.</p>
+<div class="warn"><strong>Replace <code>G-XXXX</code></strong> with your measurement ID after import. If GA4 already runs direct plus server purchase, do not enable the GTM GA4 purchase tag.</div></section>
+
+<section data-title="Catalog"><h2>Product catalog</h2><p>Use CTX Feed (or any feed) with <code>id</code> mapped to Woo product ID, and set pytracking Catalog Content ID to WooCommerce Product ID. Or map both to SKU. The rule is simple: feed ID, <code>content_ids</code>, and catalog Content ID must be the same value. Verify one product in Commerce Manager against one event in pytracking → Events.</p></section>
+
+<section data-title="Verification"><h2>Verification checklist</h2><p>Use Meta <strong>Test Events</strong>, not the aggregated overview. Overview lags minutes to hours; Test Events is near real-time.</p><ol>
+<li>Set test event code on Meta destination.</li><li>View product: ViewContent Browser Processed, Server Deduplicated.</li>
+<li>Add to cart: same pattern, correct content ID and value.</li>
+<li>Place COD test order, reload order-received twice: one Purchase pair, reloads only PageView.</li>
+<li>Mark Completed: <code>delivered_purchase</code> delivered. Cancel test order.</li>
+<li>Revisit product: server keys include email, phone, external_id, click id, browser id.</li>
+<li><strong>Remove test event code.</strong> Confirm destination shows live data.</li></ol></section>
+
+<section data-title="Destinations"><h2>Destinations</h2><table><tr><th>Type</th><th>Notes</th></tr>
+<tr><td>meta</td><td>Conversions API, fbc from fbclid, test event code</td></tr>
+<tr><td>ga4</td><td>Measurement Protocol, client/session stitching, DebugView</td></tr>
+<tr><td>tiktok, pinterest, snap, linkedin, klaviyo, google_ads</td><td>Written to provider specs; test with real credentials first</td></tr>
+<tr><td>server_template</td><td>Custom HTTP/JSON, sGTM endpoints, Slack/Discord/webhooks</td></tr></table>
+<p>Each destination has event filter, field mapping, headers, consent gating, and a Send test event button. Credentials are encrypted at rest and masked in UI. LIVE vs TEST state is shown on the destination.</p></section>
+
+<section data-title="Consent and privacy"><h2>Consent and privacy</h2><p>Email, phone, and names are SHA-256 hashed in the browser; raw PII is not transmitted or stored. Consent Mode v2 signals gate destinations; denied ad signals suppress ad forwarding, denied analytics suppresses GA4.</p>
+<p>For Bangladesh-only traffic a consent banner usually costs more signal than it protects. Add consent mode before targeting EU/US audiences.</p></section>
+
+<section data-title="Troubleshooting"><h2>Troubleshooting</h2>
+<h3>Duplicate Purchase</h3><p>Check for a second sender plugin, duplicate GTM, or pixel loaded twice. Confirm one active pytracking snippet. Reload test must show no second Purchase.</p>
+<h3>Events not in Meta overview</h3><p>Aggregation delay. Use Test Events with a test code, check pytracking Deliveries for HTTP 200.</p>
+<h3>Low EMQ</h3><p>Check fbc/fbp presence, domain verification, catalog match, and whether known-user hashes appear after checkout. Anonymous PageView stays lower; that is normal.</p>
+<h3>Catalog mismatch</h3><p>Feed ID mode and pytracking content ID mode disagree. Align both, regenerate feed, wait for Meta match-rate refresh.</p>
+<h3>Admin UI looks unstyled after restart</h3><p>Hard reload once; static assets may be cached from before restart.</p></section>
+
+<section data-title="Roadmap"><h2>Roadmap</h2><p>Destination coverage is broad. Source coverage is next: Shopify, custom HTML/JS snippet guide, WordPress non-Woo, and server API/webhook onboarding. Each new site gets its own tenant, keys, pixel, and Test Events verification. Never copy another site's settings or keys.</p>
+<p>More: <a href="../README.md">README</a> · <a href="../SETUP_GUIDE.md">Setup guide</a> · <a href="../INSTALL.md">Install</a> · <a href="../SECURITY.md">Security</a> · <a href="../CHANGELOG.md">Changelog</a></p></section>
+</main></div>
+<script>
+const nav=document.getElementById('nav'),secs=[...document.querySelectorAll('section')];
+secs.forEach((s,i)=>{s.id='s'+i;const a=document.createElement('a');a.href='#s'+i;a.textContent=s.dataset.title;nav.appendChild(a)});
+const q=document.getElementById('q');
+q.addEventListener('input',()=>{const v=q.value.toLowerCase();secs.forEach(s=>s.style.display=s.textContent.toLowerCase().includes(v)?'':'none')});
+addEventListener('keydown',e=>{if(e.key==='/'&&document.activeElement!==q){e.preventDefault();q.focus()}});
+</script></body></html>

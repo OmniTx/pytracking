@@ -43,6 +43,10 @@ Full step-by-step cPanel instructions, upgrades, backups, and troubleshooting:
 Full Meta Pixel + CAPI, GA4, Google Tag Manager, Cloudflare Gateway, and
 WooCommerce tracking setup guide: [`SETUP_GUIDE.md`](SETUP_GUIDE.md).
 
+**Documentation site:** [`docs/index.html`](docs/index.html) — searchable,
+self-contained, no build step. Open it locally or publish the `docs/` folder
+with GitHub Pages.
+
 ## Easy CLI install (VPS / local)
 
 Works on Linux, macOS, and Windows with Python 3.10+ and MySQL/MariaDB:
@@ -195,7 +199,17 @@ A ready-to-install single-file WordPress plugin lives at
 from **Admin -> Sources & SDK -> WooCommerce & GTM**):
 
 - Tracks `page_view`, `view_item`, `add_to_cart` (including AJAX shop-grid fragments),
-  `checkout`, and `purchase` with deterministic `event_id` (`wc-<order_id>`).
+  `checkout`, `purchase`, and `delivered_purchase` with deterministic
+  `event_id` (`wc-<order_id>`, delivered: `wc-<order_id>-delivered`).
+- **COD hybrid model:** `purchase` fires at order placement for ad learning;
+  `delivered_purchase` fires once when the order is marked Completed
+  (delivered + cash collected) as the revenue truth signal.
+- **Once-only browser Purchase:** order meta guard stops reloads, new tabs,
+  and new sessions from refiring browser Purchase; server Purchase is sent
+  separately and deduplicates by `event_id` in Meta Test Events.
+- **EMQ identity:** persistent first-party `_pt_id` cookie as `external_id`,
+  known email/phone hashes remembered after checkout/login, and stored
+  `fbclid` passed server-side so Meta derives `fbc` without the cookie.
 - Matches **WooCommerce Product ID** by default (or optional **Product SKU**)
   across `content_ids` / `contents` so **CTX Feed** Facebook & Google Catalog
   feeds stay in sync for Meta Advantage+ Catalog Ads.
@@ -203,7 +217,9 @@ from **Admin -> Sources & SDK -> WooCommerce & GTM**):
   and enriches **Order Attribution & Insights** inside WooCommerce Edit Order
   (Paid Ads, Organic Google/App Search, AI Assistants, Social, UTMs, Click IDs).
 - Syncs `pt_event_id` + `pt_ga4_event` to GTM `dataLayer` (export starter
-  `pytracking-gtm-container.json` from **Admin -> Sources & SDK**) and passes
+  `pytracking-gtm-container.json` from **Admin -> Sources & SDK**: GA4 config
+  and event tags, `pt_begin_checkout` trigger, ecommerce variables; replace
+  the `G-XXXX` placeholder after import) and passes
   `{eventID}` to `fbq()` so browser + server events deduplicate cleanly.
 - Supports direct server-to-server order completion hooks and/or WooCommerce
   webhooks (`/api/v2/wh/woocommerce?wk=sk_...`).
@@ -213,7 +229,10 @@ Cloudflare Google Tag Gateway, and **CTX Feed → Meta Catalog** instructions.
 
 ## Admin UI
 
-Served at `/admin`. On a fresh install it redirects to a setup wizard that
+Served at `/admin` with a modern SaaS UI (neutral/indigo, light/dark theme
+toggle, rounded cards) covering Overview, Events, Deliveries, Destinations,
+Sources & SDK, Debugger, System, Landing, Audit, and Profile. The public
+landing page at `/` uses the same visual language. On a fresh install it redirects to a setup wizard that
 creates the first tenant, its write key and allowed origin, and a `super_admin`
 account.
 

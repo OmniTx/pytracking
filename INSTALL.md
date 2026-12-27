@@ -168,3 +168,10 @@ cannot decrypt stored destination credentials.
 | Deliveries stuck in `pending` | Cron not running | Check cron path and `forwarder.log` |
 | Forgot admin password or locked out | Forgotten password or failed-attempt throttle | Use `/admin/reset` with `PYTRACKING_SECRET_KEY`, or run `reset_password.py` via Execute python script |
 | Events appear in Test Events, not live | `test_event_code` still set | Clear `test_event_code` on the destination |
+
+
+## Updating the WooCommerce integration
+
+Replace the whole snippet/plugin file from GitHub (paste or Code Snippets
+import), preserve settings, verify the imported copy, then deactivate the old
+one. Do not piecemeal-edit the live snippet; partial edits drift from the repo.

@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 
 ### Added
 
+- **COD hybrid `delivered_purchase`:** `purchase` at order placement for ad
+  learning, `delivered_purchase` once on order Completed as revenue truth.
+- **EMQ identity boost:** persistent `_pt_id` external_id, known email/phone
+  hashes after checkout/login, stored `fbclid` passed to server Purchase.
+- **Modern SaaS admin UI and landing page:** neutral/indigo theme, light/dark
+  toggle, all existing features and routes preserved.
+- **GTM starter container:** GA4 config/event tags, `pt_begin_checkout`
+  trigger, ecommerce dataLayer variables (`G-XXXX` placeholder).
+- **Documentation site:** searchable self-contained `docs/index.html`.
+
+### Fixed
+
+- **Duplicate browser Purchase on reload:** server-side once-only order-meta
+  guard; verified in Meta Test Events (Browser Processed, Server
+  Deduplicated, reloads PageView only).
+
+### Added
+
 - **Custom Server Tag / GTM Template Editor & GTM Web Container Export (`tracker/adapters/server_template.py`, `tracker/admin.py`, `destinations.html`, `destination_form.html`, `settings.html`)**:
   - Added the `server_template` destination adapter so operators can create,
     edit, preset, and test custom HTTP/JSON server tag endpoints (e.g. sGTM

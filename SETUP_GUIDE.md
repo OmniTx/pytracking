@@ -145,3 +145,42 @@ To forward events to custom sGTM endpoints, n8n, Slack/Discord alerts, or custom
 1. Go to **pytracking → Destinations → Add destination → `server_template`**.
 2. Click one of the starter presets (**sGTM Server Endpoint**, **Full JSON Webhook**, **Slack / Discord Alert**) or edit **Endpoint URL**, **HTTP method**, **Custom headers (JSON)**, and **JSON payload template** directly in the UI.
 3. Click **Send test event** to verify the outbound request and inspect payloads under **Events → Event Detail**.
+
+
+---
+
+## Step 7: Verify with Meta Test Events (do not skip)
+
+The Events Manager overview is aggregated and lags minutes to hours. Use
+**Test Events** with a test event code for near real-time proof:
+
+1. Set the test event code on the `meta` destination.
+2. View a product, add to cart: each event should show **Browser: Processed**
+   and **Server: Deduplicated** with the same `event_id`.
+3. Place a COD test order and reload the order-received page twice: exactly
+   one Purchase pair; reloads produce PageView only.
+4. Mark the order **Completed**: `delivered_purchase` fires once. Then cancel
+   the test order.
+5. Revisit a product: server match keys should now include email, phone,
+   external_id, click id, and browser id.
+6. **Remove the test event code** and confirm the destination is back to
+   live data before running ads.
+
+## Step 8: COD hybrid workflow
+
+- `purchase` at order placement: optimize ads on this now for learning volume.
+- `delivered_purchase` on Completed: revenue truth. Mark Completed **only**
+  when delivered and cash is collected; cancel fake orders fast.
+- Watch delivered vs purchase ratio as your COD success rate. When delivered
+  volume is steady (about 50+/week), switch optimization to a
+  `delivered_purchase` custom conversion.
+
+## Step 9: Domain verification and catalog match
+
+1. Business Settings → Domains: add and verify your domain (meta tag method).
+2. Commerce Manager: link the catalog to your dataset.
+3. Confirm one catalog Content ID equals the `content_ids` in a pytracking
+   event. Feed ID mode and pytracking Catalog Content ID mode must agree.
+4. Catalog match rate refreshes roughly daily; judge it over a week.
+
+Documentation site: [`docs/index.html`](docs/index.html).
