@@ -1547,12 +1547,17 @@ def download_gtm_container():
         ("5", "DLV - ecommerce.currency", "ecommerce.currency"),
         ("6", "DLV - ecommerce.transaction_id", "ecommerce.transaction_id"),
         ("7", "DLV - ecommerce.items", "ecommerce.items"),
+        ("8", "DLV - pt_value", "pt_value"),
+        ("9", "DLV - pt_currency", "pt_currency"),
+        ("16", "DLV - pt_transaction_id", "pt_transaction_id"),
+        ("17", "DLV - pt_items", "pt_items"),
     ]
     custom_events = [
         ("10", "CE - pt_page_view", "pt_page_view"),
         ("11", "CE - pt_view_item", "pt_view_item"),
         ("12", "CE - pt_add_to_cart", "pt_add_to_cart"),
-        ("13", "CE - pt_checkout", "pt_checkout"),
+        ("13", "CE - pt_begin_checkout", "pt_begin_checkout"),
+        ("15", "CE - pt_checkout", "pt_checkout"),
         ("14", "CE - pt_purchase", "pt_purchase"),
     ]
 
@@ -1611,7 +1616,34 @@ def download_gtm_container():
                 }
                 for tid, tname, ev_name in custom_events
             ],
-            "tag": [],
+            "tag": [
+                {
+                    "accountId": "0", "containerId": "0", "tagId": "100",
+                    "name": "GA4 Configuration - replace G-XXXX",
+                    "type": "gaawc",
+                    "parameter": [
+                        {"type": "TEMPLATE", "key": "measurementId", "value": "G-XXXX"},
+                        {"type": "BOOLEAN", "key": "sendPageView", "value": "false"},
+                    ],
+                    "firingTriggerId": ["10"],
+                },
+            ] + [
+                {
+                    "accountId": "0", "containerId": "0",
+                    "tagId": str(101 + i),
+                    "name": "GA4 Event - " + ev_name.replace("pt_", ""),
+                    "type": "gaawe",
+                    "parameter": [
+                        {"type": "TEMPLATE", "key": "measurementIdOverride", "value": "G-XXXX"},
+                        {"type": "TEMPLATE", "key": "eventName", "value": ev_name.replace("pt_", "")},
+                        {"type": "BOOLEAN", "key": "sendEcommerceData", "value": "true"},
+                        {"type": "TEMPLATE", "key": "ecommerceDataSource", "value": "dataLayer"},
+                    ],
+                    "firingTriggerId": [tid],
+                }
+                for i, (tid, _tname, ev_name) in enumerate(custom_events)
+                if ev_name != "pt_checkout"
+            ],
         },
     }
     return Response(
