@@ -149,21 +149,21 @@ def render_landing_html(cfg):
 <meta name="robots" content="noindex,nofollow">
 <title>{title}</title>
 <style>
-  *,*::before,*::after{box-sizing:border-box}
-  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1.5rem;color:#17171c;background:radial-gradient(60rem 30rem at 20% -10%,#e0e3ff,transparent),radial-gradient(50rem 26rem at 110% 110%,#ede9fe,transparent),#f7f7f8;font:15px/1.6 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
-  .card{width:100%;max-width:34rem;background:#fff;border:1px solid #e6e6ea;border-radius:20px;padding:2.25rem;box-shadow:0 1px 2px rgba(16,16,20,.05),0 24px 48px rgba(16,16,20,.08)}
-  .logo{width:44px;height:44px;border-radius:13px;background:linear-gradient(135deg,#5e6ad2,#8b5cf6);margin-bottom:1.25rem}
-  .badge{display:inline-flex;align-items:center;gap:.45rem;font-size:.72rem;font-weight:650;letter-spacing:.04em;text-transform:uppercase;color:#15803d;background:#dcfce7;border-radius:999px;padding:.28rem .65rem;margin-bottom:1rem}
-  .badge::before{content:"";width:7px;height:7px;border-radius:50%;background:#22c55e}
-  h1{margin:0 0 .65rem;font-size:1.65rem;font-weight:650;line-height:1.2;letter-spacing:-.025em}
-  p{margin:0;color:#6b7280;white-space:pre-line}
-  .actions{margin-top:1.5rem}
-  .btn{display:inline-block;padding:.65rem 1.15rem;background:#5e6ad2;color:#fff;text-decoration:none;font-size:.9rem;font-weight:600;border-radius:10px}
-  .btn:hover{background:#4c58c4}
-  .foot{margin-top:1.75rem;padding-top:1rem;border-top:1px solid #e6e6ea;font-size:.85rem;color:#6b7280;display:flex;gap:.5rem;flex-wrap:wrap}
-  .foot a{color:#5e6ad2;text-decoration:none;font-weight:550}
-  .foot a:hover{text-decoration:underline}
-  @media(prefers-color-scheme:dark){body{color:#f4f4f5;background:radial-gradient(60rem 30rem at 20% -10%,#23234a,transparent),radial-gradient(50rem 26rem at 110% 110%,#2e1a4d,transparent),#0f0f12}.card{background:#17171c;border-color:#26262e;box-shadow:none}p{color:#a1a1aa}.foot{border-color:#26262e;color:#a1a1aa}.badge{background:#123524;color:#7ee2a8}}
+  *,*::before,*::after{{box-sizing:border-box}}
+  body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1.5rem;color:#17171c;background:radial-gradient(60rem 30rem at 20% -10%,#e0e3ff,transparent),radial-gradient(50rem 26rem at 110% 110%,#ede9fe,transparent),#f7f7f8;font:15px/1.6 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}}
+  .card{{width:100%;max-width:34rem;background:#fff;border:1px solid #e6e6ea;border-radius:20px;padding:2.25rem;box-shadow:0 1px 2px rgba(16,16,20,.05),0 24px 48px rgba(16,16,20,.08)}}
+  .logo{{width:44px;height:44px;border-radius:13px;background:linear-gradient(135deg,#5e6ad2,#8b5cf6);margin-bottom:1.25rem}}
+  .badge{{display:inline-flex;align-items:center;gap:.45rem;font-size:.72rem;font-weight:650;letter-spacing:.04em;text-transform:uppercase;color:#15803d;background:#dcfce7;border-radius:999px;padding:.28rem .65rem;margin-bottom:1rem}}
+  .badge::before{{content:"";width:7px;height:7px;border-radius:50%;background:#22c55e}}
+  h1{{margin:0 0 .65rem;font-size:1.65rem;font-weight:650;line-height:1.2;letter-spacing:-.025em}}
+  p{{margin:0;color:#6b7280;white-space:pre-line}}
+  .actions{{margin-top:1.5rem}}
+  .btn{{display:inline-block;padding:.65rem 1.15rem;background:#5e6ad2;color:#fff;text-decoration:none;font-size:.9rem;font-weight:600;border-radius:10px}}
+  .btn:hover{{background:#4c58c4}}
+  .foot{{margin-top:1.75rem;padding-top:1rem;border-top:1px solid #e6e6ea;font-size:.85rem;color:#6b7280;display:flex;gap:.5rem;flex-wrap:wrap}}
+  .foot a{{color:#5e6ad2;text-decoration:none;font-weight:550}}
+  .foot a:hover{{text-decoration:underline}}
+  @media(prefers-color-scheme:dark){{body{{color:#f4f4f5;background:radial-gradient(60rem 30rem at 20% -10%,#23234a,transparent),radial-gradient(50rem 26rem at 110% 110%,#2e1a4d,transparent),#0f0f12}}.card{{background:#17171c;border-color:#26262e;box-shadow:none}}p{{color:#a1a1aa}}.foot{{border-color:#26262e;color:#a1a1aa}}.badge{{background:#123524;color:#7ee2a8}}}}
 </style>
 </head>
 <body>
