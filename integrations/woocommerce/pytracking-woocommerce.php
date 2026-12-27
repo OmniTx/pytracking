@@ -28,7 +28,7 @@ class Pytracking_WooCommerce {
         add_action('woocommerce_store_api_checkout_update_order_meta', array($this, 'save_order_attribution_meta_blocks'), 20);
         add_action('woocommerce_payment_complete', array($this, 'send_server_purchase'), 20);
         add_action('woocommerce_order_status_processing', array($this, 'send_server_purchase'), 20);
-        add_action('woocommerce_order_status_completed', array($this, 'send_server_purchase'), 20);
+        add_action('woocommerce_order_status_completed', array($this, 'send_delivered_purchase'), 20);
         add_action('add_meta_boxes', array($this, 'register_order_metabox'));
         add_filter('manage_woocommerce_page_wc-orders_columns', array($this, 'add_orders_source_column'));
         add_action('manage_woocommerce_page_wc-orders_custom_column', array($this, 'render_orders_source_column_hpos'), 20, 2);
@@ -1225,13 +1225,20 @@ class Pytracking_WooCommerce {
         <?php
     }
 
-    public function send_server_purchase($order_id) {
+    public function send_delivered_purchase($order_id) {
+        // Hybrid COD: Purchase fires at order for optimization volume;
+        // delivered_purchase fires once on Completed for clean reporting /
+        // future optimization once volume allows.
+        $this->send_server_purchase($order_id, true);
+    }
+
+    public function send_server_purchase($order_id, $delivered = false) {
         $s = self::settings();
         if (empty($s['server_url']) || empty($s['server_key']) || empty($s['server_secret'])) {
             return;
         }
         $order = wc_get_order($order_id);
-        if (!$order || $order->get_meta('_pytracking_sent')) {
+        if (!$order || $order->get_meta($delivered ? '_pt_delivered_sent' : '_pytracking_sent')) {
             return;
         }
         $user_data = $this->order_user_data($order);
@@ -1305,8 +1312,8 @@ class Pytracking_WooCommerce {
 
         $body_data = array(
             'wk'         => $s['server_key'],
-            'event_id'   => 'wc-' . $order->get_id(),
-            'name'       => 'purchase',
+            'event_id'   => 'wc-' . $order->get_id() . ($delivered ? '-delivered' : ''),
+            'name'       => $delivered ? 'delivered_purchase' : 'purchase',
             'event_time' => time(),
             'consent_state' => 1,
             'user_data'  => $user_data,
@@ -1335,7 +1342,7 @@ class Pytracking_WooCommerce {
         if (is_wp_error($response)) return;
         $code = (int) wp_remote_retrieve_response_code($response);
         if ($code < 200 || $code >= 300) return;
-        $order->update_meta_data('_pytracking_sent', 1);
+        $order->update_meta_data($delivered ? '_pt_delivered_sent' : '_pytracking_sent', 1);
         $order->save_meta_data();
     }
 }
