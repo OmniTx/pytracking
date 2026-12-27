@@ -864,6 +864,11 @@ class Pytracking_WooCommerce {
             if (!empty($u->user_email)) {
                 $adv_match['em'] = $this->sha256_norm($u->user_email);
             }
+            $adv_match['external_id'] = $this->sha256_norm((string) $u->ID);
+            $cust = new WC_Customer($u->ID);
+            if ($cust && $cust->get_billing_phone()) {
+                $adv_match['ph'] = $this->sha256_norm($cust->get_billing_phone(), true, $cust->get_billing_country());
+            }
         }
         $debug_mode = !empty($_GET['pt_debug']);
         if ($gtm_id !== '') : ?>
@@ -890,6 +895,14 @@ class Pytracking_WooCommerce {
             window._ptMetaInited = true;
             fbq('init', <?php echo wp_json_encode($pixel_id); ?><?php if (!empty($adv_match)) : ?>, <?php echo wp_json_encode($adv_match); ?><?php endif; ?>);
         }
+        </script>
+        <?php endif; ?>
+        <?php if (!empty($adv_match['em']) || !empty($adv_match['ph'])) : ?>
+        <script data-no-optimize="1" data-cfasync="false" nowprocket>
+        try {
+          <?php if (!empty($adv_match['em'])) : ?>localStorage.setItem('pt_em', <?php echo wp_json_encode($adv_match['em']); ?>);<?php endif; ?>
+          <?php if (!empty($adv_match['ph'])) : ?>localStorage.setItem('pt_ph', <?php echo wp_json_encode($adv_match['ph']); ?>);<?php endif; ?>
+        } catch (e) {}
         </script>
         <?php endif; ?>
         <script src="<?php echo esc_url($sdk_url); ?>" data-no-optimize="1" data-cfasync="false" nowprocket></script>

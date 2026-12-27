@@ -110,7 +110,21 @@
     if (gclid) userData.gclid = clip(gclid, 200);
     if (ttclid) userData.ttclid = clip(ttclid, 200);
     var identity = cookie("_pt_id");
-    if (identity) userData.client_id = identity;
+    if (!identity) {
+      identity = uuid();
+      try {
+        document.cookie = "_pt_id=" + identity + "; max-age=63072000; path=/; SameSite=Lax" +
+          (window.location.protocol === "https:" ? "; Secure" : "");
+      } catch (e) {}
+    }
+    userData.client_id = identity;
+    if (!props.external_id && !props.user_id) userData.external_id = identity;
+    try {
+      var knownEm = window.localStorage && localStorage.getItem("pt_em");
+      var knownPh = window.localStorage && localStorage.getItem("pt_ph");
+      if (isHex64(knownEm)) userData.em = knownEm.toLowerCase();
+      if (isHex64(knownPh)) userData.ph = knownPh.toLowerCase();
+    } catch (e) {}
     var gaCookie = cookie("_ga");
     if (gaCookie) {
       var gaParts = gaCookie.split(".");
@@ -132,6 +146,8 @@
     if (props.state || props.st) userData.st = clip(String(props.state || props.st).toLowerCase(), 64);
     if (props.zip || props.zp) userData.zp = clip(String(props.zip || props.zp).toLowerCase(), 32);
     if (props.external_id || props.user_id) userData.external_id = clip(props.external_id || props.user_id, 128);
+    if (props.em || props.email) userData.em = clip(props.em || props.email, 128);
+    if (props.ph || props.phone) userData.ph = clip(props.ph || props.phone, 64);
 
     var custom = {};
     for (var key in props) {
