@@ -1252,6 +1252,8 @@ class Pytracking_WooCommerce {
         if ($ga_sid) $user_data['ga_session_id'] = $ga_sid;
         if ($fbp) $user_data['fbp'] = $fbp;
         if ($fbc) $user_data['fbc'] = $fbc;
+        $fbclid = $order->get_meta('_pt_fbclid');
+        if ($fbclid && !$fbc) $user_data['fbclid'] = $fbclid;
         if ($gclid) $user_data['gclid'] = $gclid;
         if ($ttclid) $user_data['ttclid'] = $ttclid;
         if ($ua) $user_data['client_user_agent'] = $ua;
