@@ -183,5 +183,4 @@ The repo ships `.cpanel.yml` so **Git Version Control → Pull or Deploy →
 Deploy HEAD Commit** works. App code stays in `~/repositories/pytracking`;
 deploy only ensures the Passenger bootstrap exists in the domain docroot
 (`cp -n`, never overwrites) and touches `tmp/restart.txt` to restart the app.
-Edit `DEPLOYPATH` in `.cpanel.yml` if your tracking domain docroot differs
-from `$HOME/my.herbsworld.net`.
+The deploy script auto-detects the docroot holding the pytracking bootstrap; set `PYTRACKING_DEPLOYPATH` to override.
