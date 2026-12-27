@@ -525,3 +525,6 @@ input:focus,select:focus,textarea:focus{outline:2px solid color-mix(in srgb,var(
 .tab{border-radius:999px}
 .tab.active{background:color-mix(in srgb,var(--accent) 10%,transparent)}
 .theme-toggle{border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:999px;width:34px;height:34px;cursor:pointer}
+html[data-theme="dark"] .pill{background:#26262e;color:var(--text)}
+html[data-theme="dark"] .pill-active,html[data-theme="dark"] .pill-delivered,html[data-theme="dark"] .pill-success{background:var(--ok-bg);color:#7ee2a8}
+html[data-theme="dark"] .pill-dead,html[data-theme="dark"] .pill-error{background:var(--bad-bg);color:#ff9aa2}
