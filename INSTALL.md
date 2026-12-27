@@ -175,3 +175,13 @@ cannot decrypt stored destination credentials.
 Replace the whole snippet/plugin file from GitHub (paste or Code Snippets
 import), preserve settings, verify the imported copy, then deactivate the old
 one. Do not piecemeal-edit the live snippet; partial edits drift from the repo.
+
+
+## cPanel Git deploy (`.cpanel.yml`)
+
+The repo ships `.cpanel.yml` so **Git Version Control → Pull or Deploy →
+Deploy HEAD Commit** works. App code stays in `~/repositories/pytracking`;
+deploy only ensures the Passenger bootstrap exists in the domain docroot
+(`cp -n`, never overwrites) and touches `tmp/restart.txt` to restart the app.
+Edit `DEPLOYPATH` in `.cpanel.yml` if your tracking domain docroot differs
+from `$HOME/my.herbsworld.net`.

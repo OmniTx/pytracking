@@ -1,0 +1,11 @@
+---
+# cPanel Git deployment for pytracking.
+# App code stays in ~/repositories/pytracking; the domain docroot only holds
+# the Passenger bootstrap (deploy/passenger_wsgi.py) which loads the repo.
+# Edit DEPLOYPATH if your tracking domain docroot is different.
+deployment:
+  tasks:
+    - export DEPLOYPATH=$HOME/my.herbsworld.net
+    - /bin/mkdir -p $DEPLOYPATH/tmp
+    - /bin/cp -n deploy/passenger_wsgi.py $DEPLOYPATH/passenger_wsgi.py
+    - /bin/touch $DEPLOYPATH/tmp/restart.txt
