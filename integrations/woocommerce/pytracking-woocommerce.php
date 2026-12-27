@@ -1059,7 +1059,12 @@ class Pytracking_WooCommerce {
             }
         } else {
             $order = $this->get_received_order();
-            if ($order) {
+            if ($order && !$order->get_meta('_pt_browser_purchase_sent')) {
+                // Server-side once-only guard: order-received reloads must not
+                // refire browser Purchase (localStorage alone proved unreliable
+                // with delayed JS). Server Purchase is sent separately.
+                $order->update_meta_data('_pt_browser_purchase_sent', time());
+                $order->save();
                 $items = array();
                 $contents = array();
                 $ids = array();
