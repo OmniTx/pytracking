@@ -1165,10 +1165,15 @@ class Pytracking_WooCommerce {
                 }
             }
             queued.forEach(function (ev) {
-                if (ev.name === 'purchase' && ev.props && ev.props.event_id && window.sessionStorage) {
+                if (ev.name === 'purchase' && ev.props && ev.props.event_id) {
                     var seenKey = 'pt_sent_' + ev.props.event_id;
-                    if (sessionStorage.getItem(seenKey)) return;
-                    sessionStorage.setItem(seenKey, '1');
+                    window.__ptSent = window.__ptSent || {};
+                    if (window.__ptSent[seenKey]) return;
+                    try {
+                        if (window.localStorage && localStorage.getItem(seenKey)) return;
+                        if (window.localStorage) localStorage.setItem(seenKey, '1');
+                    } catch (err) {}
+                    window.__ptSent[seenKey] = 1;
                 }
                 var eid = window.pytracking.track(ev.name, ev.props);
                 var fbReady = typeof window.fbq === 'function';
