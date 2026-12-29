@@ -99,21 +99,34 @@ class MySQLStore:
                 "LIMIT %s",
                 (token, lock_seconds, limit),
             )
-            cursor.execute(
-                "SELECT id, tenant_id, event_row_id, destination_id, attempts "
-                "FROM deliveries WHERE claim_token = %s ORDER BY id",
-                (token,),
-            )
-            rows = [
-                {
-                    "id": row[0],
-                    "tenant_id": row[1],
-                    "event_row_id": row[2],
-                    "destination_id": row[3],
-                    "attempts": row[4],
-                }
-                for row in cursor.fetchall()
-            ]
+            # Skip the SELECT when the UPDATE claimed nothing: an idle run
+            # (the common cron case) then costs one round trip less.
+            # rowcount is changed rows here -- no connection in this
+            # codebase passes CLIENT_FOUND_ROWS, so PyMySQL/MySQL report
+            # rows actually changed, not rows matched. That is exact for
+            # this UPDATE: every matched row necessarily changes, because
+            # attempts always increments and claim_token is a fresh random
+            # token. So rowcount == 0 means no row was claimed, and the
+            # SELECT by that token could only return []. The commit below
+            # still runs either way: it also commits materialise().
+            if cursor.rowcount:
+                cursor.execute(
+                    "SELECT id, tenant_id, event_row_id, destination_id, attempts "
+                    "FROM deliveries WHERE claim_token = %s ORDER BY id",
+                    (token,),
+                )
+                rows = [
+                    {
+                        "id": row[0],
+                        "tenant_id": row[1],
+                        "event_row_id": row[2],
+                        "destination_id": row[3],
+                        "attempts": row[4],
+                    }
+                    for row in cursor.fetchall()
+                ]
+            else:
+                rows = []
         self.connection.commit()
         return token, rows
 

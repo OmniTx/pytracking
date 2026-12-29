@@ -211,8 +211,10 @@ class ClaimSafetyTests(unittest.TestCase):
 class _CaptureCursor:
     rowcount = 0
 
-    def __init__(self, sink):
+    def __init__(self, sink, update_rowcount=0, claimed_rows=()):
         self.sink = sink
+        self.update_rowcount = update_rowcount
+        self.claimed_rows = claimed_rows
 
     def __enter__(self):
         return self
@@ -222,18 +224,22 @@ class _CaptureCursor:
 
     def execute(self, sql, params=None):
         self.sink.append((sql, params))
+        self.rowcount = self.update_rowcount if sql.startswith("UPDATE") else 0
 
     def fetchall(self):
-        return []
+        return list(self.claimed_rows)
 
 
 class _CaptureConnection:
-    def __init__(self):
+    def __init__(self, update_rowcount=0, claimed_rows=()):
         self.queries = []
         self.commits = 0
+        self.update_rowcount = update_rowcount
+        self.claimed_rows = claimed_rows
 
     def cursor(self):
-        return _CaptureCursor(self.queries)
+        return _CaptureCursor(
+            self.queries, self.update_rowcount, self.claimed_rows)
 
     def commit(self):
         self.commits += 1
@@ -269,9 +275,37 @@ class MaterialiseScopeTests(unittest.TestCase):
             self.assertEqual(conn.commits, 0)
             store.claim(50, 120)
             self.assertEqual(conn.commits, 1)
+            # Idle claim (UPDATE rowcount 0): no SELECT, but the commit
+            # still covers the materialise insert.
             self.assertEqual(
                 [sql.split()[0] for sql, _ in conn.queries],
-                ["INSERT", "UPDATE", "SELECT"])
+                ["INSERT", "UPDATE"])
+
+    def test_claim_skips_select_when_nothing_claimed(self):
+        conn = _CaptureConnection(update_rowcount=0)
+        token, rows = MySQLStore(conn).claim(50, 120)
+        self.assertTrue(token)
+        self.assertEqual(rows, [])
+        self.assertEqual(
+            [sql.split()[0] for sql, _ in conn.queries], ["UPDATE"])
+        self.assertEqual(conn.commits, 1)
+
+    def test_claim_selects_by_token_when_rows_claimed(self):
+        claimed = [(1, 10, 100, 1000, 1), (2, 10, 101, 1000, 3)]
+        conn = _CaptureConnection(update_rowcount=2, claimed_rows=claimed)
+        token, rows = MySQLStore(conn).claim(50, 120)
+        self.assertEqual(
+            [sql.split()[0] for sql, _ in conn.queries], ["UPDATE", "SELECT"])
+        # The SELECT looks up exactly the token the UPDATE stamped.
+        self.assertEqual(conn.queries[0][1][0], token)
+        self.assertEqual(conn.queries[1][1], (token,))
+        self.assertEqual(rows, [
+            {"id": 1, "tenant_id": 10, "event_row_id": 100,
+             "destination_id": 1000, "attempts": 1},
+            {"id": 2, "tenant_id": 10, "event_row_id": 101,
+             "destination_id": 1000, "attempts": 3},
+        ])
+        self.assertEqual(conn.commits, 1)
 
     def test_run_once_passes_scope_only_when_given(self):
         store = FakeStore([])
