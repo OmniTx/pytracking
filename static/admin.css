@@ -528,3 +528,62 @@ input:focus,select:focus,textarea:focus{outline:2px solid color-mix(in srgb,var(
 html[data-theme="dark"] .pill{background:#26262e;color:var(--text)}
 html[data-theme="dark"] .pill-active,html[data-theme="dark"] .pill-delivered,html[data-theme="dark"] .pill-success{background:var(--ok-bg);color:#7ee2a8}
 html[data-theme="dark"] .pill-dead,html[data-theme="dark"] .pill-error{background:var(--bad-bg);color:#ff9aa2}
+
+/* UI/UX audit fixes: contrast, dark mode, focus, notices, switcher. */
+:root{
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --radius-sm:8px;
+  --accent-text:#4753b8;
+  --border-strong:#8a8a96;
+  --info-bg:#e8ebfb;
+  color-scheme:light;
+}
+html[data-theme="dark"]{
+  --accent-text:#a5b0ff;
+  --border-strong:#6b6b7a;
+  --info-bg:#23233d;
+  color-scheme:dark;
+}
+a{color:var(--accent-text)}
+.shell-nav a.active{color:var(--accent-text)}
+.tab.active{color:var(--accent-text)}
+.btn-ghost{color:var(--accent-text)}
+.btn-ghost:hover{background:color-mix(in srgb,var(--accent) 10%,var(--surface))}
+.shell-header .btn-ghost{color:var(--muted)}
+.shell-header .btn-ghost:hover{color:var(--text);background:var(--surface-alt)}
+.btn:disabled,button:disabled{opacity:.55;cursor:not-allowed}
+.btn:disabled:hover{background:var(--accent);border-color:var(--accent)}
+.btn-ghost:disabled:hover{background:transparent}
+.shell-header .btn-ghost:disabled:hover{background:transparent}
+
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.skip-link{position:absolute;left:-9999px;top:0;z-index:50;background:var(--surface);color:var(--accent-text);padding:.6rem 1rem;border:1px solid var(--border-strong);border-radius:0 0 var(--radius-sm) 0}
+.skip-link:focus{left:0}
+:focus-visible{outline:2px solid var(--accent-text);outline-offset:2px}
+.shell-main:focus{outline:none}
+
+.tenant-switcher{display:inline-flex;align-items:center;gap:.35rem}
+.tenant-switcher select{max-width:13rem;padding:.32rem .5rem;font-size:12.5px;border-radius:999px;background:var(--surface-alt);color:var(--text)}
+
+.notice-info{border-left-color:var(--accent);background:var(--info-bg)}
+.notice-success{border-left-color:var(--ok);background:var(--ok-bg)}
+.notice-warning{border-left-color:var(--warn);background:var(--warn-bg)}
+.notice-error{border-left-color:var(--bad);background:var(--bad-bg)}
+html[data-theme="dark"] .notice{color:var(--text)}
+html[data-theme="dark"] .notice-success{border-left-color:#7ee2a8}
+html[data-theme="dark"] .notice-warning{border-left-color:#f2cc60}
+html[data-theme="dark"] .notice-error{border-left-color:#ff9aa2}
+
+html[data-theme="dark"] .pill-pending,
+html[data-theme="dark"] .pill-processing,
+html[data-theme="dark"] .pill-suppressed{background:var(--warn-bg);color:#f2cc60}
+html[data-theme="dark"] .pill-disabled{background:#26262e;color:#c4c4cc}
+html[data-theme="dark"] .btn-ghost:hover{background:color-mix(in srgb,var(--accent) 22%,var(--surface))}
+html[data-theme="dark"] .shell-header .btn-ghost:hover{background:var(--surface-alt)}
+html[data-theme="dark"] .key-reveal{background:#123524;color:#d3f8df;border-color:#2f7d4f}
+.key-reveal{border-color:#5aa873}
+html[data-theme="dark"] .table-cards td{border-bottom-color:var(--border)}
+@media (max-width:640px){
+  .table-cards td{border-bottom-color:var(--border)}
+  .tenant-switcher select{max-width:10.5rem}
+}

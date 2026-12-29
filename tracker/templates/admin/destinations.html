@@ -10,12 +10,13 @@
   <div class="table-wrap">
     <table class="table table-cards">
       <thead>
-        <tr><th>Provider</th><th>Name</th><th>Configuration</th><th>Credentials</th><th>Status</th><th></th></tr>
+        <tr>{% if show_tenant_col %}<th scope="col">Tenant</th>{% endif %}<th scope="col">Provider</th><th scope="col">Name</th><th scope="col">Configuration</th><th scope="col">Credentials</th><th scope="col">Status</th><th scope="col">Actions</th></tr>
       </thead>
       <tbody>
         {% for dest in destinations %}
         <tr>
-          <td data-label="Provider"><span class="pill">{{ dest.type }}</span></td>
+          {% if show_tenant_col %}<td data-label="Tenant">{{ dest.tenant_label }}</td>{% endif %}
+          <td data-label="Provider"><span class="pill">{{ dest_labels.get(dest.type, dest.type) }}</span></td>
           <td data-label="Name">{{ dest.name }}</td>
           <td data-label="Config">
             <span>
@@ -44,16 +45,21 @@
           <td data-label="Status"><span class="pill pill-{{ 'active' if dest.active else 'disabled' }}">{{ 'active' if dest.active else 'paused' }}</span></td>
           <td class="actions">
             <a class="btn btn-ghost btn-sm" href="{{ url_for('admin.destination_form', destination_id=dest.id, tenant=tenant.id if tenant else None) }}">Configure</a>
-            {% if user.role != 'viewer' %}<form method="post" action="{{ url_for('admin.destination_toggle', destination_id=dest.id) }}" class="inline">
+            {% if user.role != 'viewer' %}<form method="post" action="{{ url_for('admin.destination_toggle', destination_id=dest.id) }}" class="inline"
+                  {% if dest.active %}onsubmit="return confirm({{ ('Pause destination ' ~ dest.name ~ ' (' ~ dest.type ~ ')? Events will not be sent there until you enable it again.')|tojson }});"{% endif %}>
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               {% if tenant %}<input type="hidden" name="tenant" value="{{ tenant.id }}">{% endif %}
               <button class="btn btn-ghost btn-sm" type="submit">{{ 'Pause' if dest.active else 'Enable' }}</button>
             </form>{% endif %}
             {% if user.role != 'viewer' %}
-            <form method="post" action="{{ url_for('admin.destination_test', destination_id=dest.id) }}" class="inline">
+            {% set test_code = dest.shown.get('test_event_code') %}
+            {% set debug_on = (dest.shown.get('debug_mode') or '')|string|lower in ('1', 'true', 'yes', 'on') %}
+            <form method="post" action="{{ url_for('admin.destination_test', destination_id=dest.id) }}" class="inline"
+                  onsubmit="return confirm({{ (('Send a test event to ' ~ dest.name ~ ' (' ~ dest.type ~ ')? It carries test_event_code ' ~ test_code ~ ', so it should appear under Test Events rather than in live reporting.') if test_code else ('Send a test event to ' ~ dest.name ~ ' (' ~ dest.type ~ ')? DebugView mode is on, so it streams to GA4 DebugView.') if debug_on else ('Send a live test event to ' ~ dest.name ~ ' (' ~ dest.type ~ ')? No test code is set, so it goes to live data and may appear in live reporting.'))|tojson }});">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               {% if tenant %}<input type="hidden" name="tenant" value="{{ tenant.id }}">{% endif %}
-              <button class="btn btn-sm" type="submit">Send test event</button>
+              <button class="btn btn-sm" type="submit" {% if not dest.active %}disabled title="Enable this destination before sending a test event" aria-describedby="test-paused-{{ dest.id }}"{% endif %}>Send test event</button>
+              {% if not dest.active %}<span class="sr-only" id="test-paused-{{ dest.id }}">Disabled because this destination is paused.</span>{% endif %}
             </form>
             <form method="post" action="{{ url_for('admin.destination_delete', destination_id=dest.id) }}" class="inline"
                   onsubmit="return confirm({{ ('Delete destination ' ~ dest.name ~ ' (' ~ dest.type ~ ')? Events will no longer be sent there and its delivery history will be removed. This cannot be undone.')|tojson }});">
@@ -65,7 +71,7 @@
           </td>
         </tr>
         {% else %}
-        <tr><td colspan="6" class="empty">No destinations configured.{% if user.role != 'viewer' %} <a href="#add-destination">Add the first destination</a> so events have somewhere to go.{% endif %}</td></tr>
+        <tr><td colspan="{{ 7 if show_tenant_col else 6 }}" class="empty">No destinations configured.{% if user.role != 'viewer' %} <a href="#add-destination">Add the first destination</a> so events have somewhere to go.{% endif %}</td></tr>
         {% endfor %}
       </tbody>
     </table>
@@ -89,11 +95,11 @@
 
     <label for="type">Provider</label>
     <select id="type" name="type">
-      {% for name in adapter_types %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
+      {% for name in adapter_types %}<option value="{{ name }}">{{ dest_labels.get(name, name) }} ({{ name }})</option>{% endfor %}
     </select>
 
     <label for="name">Name</label>
-    <input id="name" name="name" value="live" required>
+    <input id="name" name="name" value="live" required autocomplete="off">
 
     {% for dtype, fields in dest_fields.items() %}
     {% set is_first_dtype = loop.first %}
@@ -111,18 +117,27 @@
       {% if field in ('payload_template', 'headers_json') %}
       <textarea id="new_{{ dtype }}_{{ field }}" name="{{ field }}" rows="{{ 7 if field == 'payload_template' else 3 }}"
                 {% if not is_first_dtype %}disabled{% endif %}
-                placeholder="{{ hint or '' }}" style="width:100%;font-family:monospace;font-size:.82rem"></textarea>
+                placeholder="{{ hint or '' }}" style="width:100%;font-family:var(--mono);font-size:.82rem"></textarea>
       {% elif dtype == 'server_template' and field == 'method' %}
       <select id="new_{{ dtype }}_{{ field }}" name="{{ field }}" {% if not is_first_dtype %}disabled{% endif %} style="width:100%">
         <option value="POST" selected>POST</option>
         <option value="PUT">PUT</option>
         <option value="PATCH">PATCH</option>
       </select>
+      {% elif field == 'debug_mode' %}
+      <select id="new_{{ dtype }}_{{ field }}" name="{{ field }}" {% if not is_first_dtype %}disabled{% endif %}
+              {% if hint %}aria-describedby="new_{{ dtype }}_{{ field }}-hint"{% endif %} style="width:100%">
+        <option value="" selected>Off (normal reporting)</option>
+        <option value="1">On (GA4 DebugView)</option>
+      </select>
       {% else %}
       <input id="new_{{ dtype }}_{{ field }}" name="{{ field }}" {% if not is_first_dtype %}disabled{% endif %}
+             {% if field == 'endpoint_url' %}type="url" inputmode="url"{% endif %}
+             autocomplete="off" spellcheck="false"
+             {% if hint %}aria-describedby="new_{{ dtype }}_{{ field }}-hint"{% endif %}
              placeholder="{{ hint or '' }}" style="width:100%">
       {% endif %}
-      {% if hint %}<p class="hint">{{ hint }}</p>{% endif %}
+      {% if hint %}<p class="hint" id="new_{{ dtype }}_{{ field }}-hint">{{ hint }}</p>{% endif %}
       {% endfor %}
 
       {% for skey, slabel in dest_secrets.get(dtype, []) %}
@@ -178,6 +193,14 @@
     var preset = PRESETS[btn.getAttribute("data-tpl-preset")];
     if (!preset) return;
     var prefix = btn.getAttribute("data-tpl-prefix") || "";
+    var dirty = ["headers_json", "payload_template"].some(function (k) {
+      var el = document.getElementById(prefix + k);
+      return el && el.value.trim() && el.value !== preset[k];
+    });
+    if (dirty && !confirm("Replace the current headers and payload template with the " +
+        btn.textContent.trim() + " preset? Your unsaved edits to those fields will be overwritten.")) {
+      return;
+    }
     Object.keys(preset).forEach(function (k) {
       var el = document.getElementById(prefix + k);
       if (el) el.value = preset[k];

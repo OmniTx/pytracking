@@ -5,10 +5,10 @@
 <div class="panel narrow" style="max-width:34rem">
   <h1>First-time setup</h1>
   <p class="muted">Creates the first tenant, write key, allowed origin, and super-admin account.</p>
-  {% if blocked %}<div class="notice notice-error">{{ blocked }}</div>{% endif %}
-  {% if error %}<div class="notice notice-error">{{ error }}</div>{% endif %}
+  {% if blocked %}<div class="notice notice-error" role="alert"><strong>Error:</strong> {{ blocked }}</div>{% endif %}
+  {% if error %}<div class="notice notice-error" role="alert"><strong>Error:</strong> {{ error }}</div>{% endif %}
   {% if existing %}
-  <div class="notice notice-warning">
+  <div class="notice notice-warning" role="alert"><strong>Warning:</strong>
     A tenant with the slug <code>{{ existing.slug }}</code> already exists
     (<strong>{{ existing.name }}</strong>, id {{ existing.id }}).
     Submitting again will attach your account to it rather than creating a
@@ -19,24 +19,24 @@
   <form method="post" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf }}">
     <label for="email">Admin email</label>
-    <input id="email" name="email" type="email" value="{{ form.email }}" required>
+    <input id="email" name="email" type="email" value="{{ form.email }}" required autocomplete="email">
     <label for="password">Password</label>
-    <input id="password" name="password" type="password" required>
-    <p class="hint">At least 8 characters.</p>
+    <input id="password" name="password" type="password" required autocomplete="new-password" aria-describedby="setup-password-hint">
+    <p class="hint" id="setup-password-hint">At least 8 characters.</p>
     <label for="password_confirm">Confirm password</label>
-    <input id="password_confirm" name="password_confirm" type="password" required>
+    <input id="password_confirm" name="password_confirm" type="password" required autocomplete="new-password">
 
     <h2 style="margin-top:1rem">Tenant</h2>
     <label for="tenant_name">Name</label>
     <input id="tenant_name" name="tenant_name" value="{{ form.tenant_name }}"
-           placeholder="Example Store">
+           placeholder="Example Store" autocomplete="organization">
     <label for="tenant_slug">Slug</label>
     <input id="tenant_slug" name="tenant_slug" value="{{ form.tenant_slug }}"
-           placeholder="example" required>
+           placeholder="example" required autocomplete="off" spellcheck="false">
     <label for="origin">Allowed origin</label>
-    <input id="origin" name="origin" value="{{ form.origin }}"
-           placeholder="https://example.com">
-    <p class="hint">Exact scheme, host and port. No trailing slash.</p>
+    <input id="origin" name="origin" type="url" inputmode="url" autocomplete="off" value="{{ form.origin }}"
+           placeholder="https://example.com" aria-describedby="setup-origin-hint">
+    <p class="hint" id="setup-origin-hint">Exact scheme, host and port. No trailing slash.</p>
     <button class="btn" type="submit">Create</button>
   </form>
   {% endif %}

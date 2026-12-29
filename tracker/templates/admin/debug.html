@@ -16,11 +16,13 @@
       {% if tenant %}
         <input type="hidden" name="tenant" value="{{ tenant.id }}">
       {% elif tenants %}
-        <select name="tenant" required>
-          {% for t in tenants %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}
+        <label for="debug-tenant">Tenant</label>
+        <select id="debug-tenant" name="tenant" required>
+          {% for t in tenants %}<option value="{{ t.id }}">{{ t.name }} ({{ t.slug }})</option>{% endfor %}
         </select>
       {% endif %}
-      <select name="event_name">
+      <label for="debug-event-name">Event</label>
+      <select id="debug-event-name" name="event_name" aria-describedby="debug-send-hint">
         <option value="page_view">page_view</option>
         <option value="view_item">view_item</option>
         <option value="add_to_cart">add_to_cart</option>
@@ -28,8 +30,10 @@
         <option value="purchase" selected>purchase</option>
       </select>
       <button class="btn btn-ghost" type="submit" name="mode" value="preview">Preview mapped payloads</button>
-      <button class="btn" type="submit" name="mode" value="send">Send live test event</button>
+      <button class="btn" type="submit" name="mode" value="send"
+              onclick="return confirm('Send a live test event to every active destination for this tenant? Destinations without a test code or DebugView mode will receive it as live data.');">Send live test event</button>
     </form>
+    <p class="hint" id="debug-send-hint">Preview sends nothing. Send delivers to every active destination; only destinations with a test code or DebugView mode stay out of live reporting.</p>
 
     {% if live_results is not none %}
       {% for item in live_results %}
@@ -46,12 +50,13 @@
         </div>
         <p class="hint" style="margin:.25rem 0">Provider response: <code>{{ item.response }}</code></p>
         <details>
-          <summary style="cursor:pointer;font-size:12px;color:var(--accent)">Payload sent</summary>
+          <summary style="cursor:pointer;font-size:12px;color:var(--accent-text)">Payload sent</summary>
           <pre class="payload" style="margin-top:.4rem">{{ item.payload }}</pre>
         </details>
       </div>
       {% else %}
-      <p class="empty">No active destinations configured for this tenant.</p>
+      <p class="empty">No active destinations configured for this tenant.
+        <a href="{{ url_for('admin.destinations', tenant=tenant.id if tenant else None) }}">Add or enable a destination</a>.</p>
       {% endfor %}
     {% endif %}
 
@@ -65,7 +70,8 @@
         <pre class="payload">{{ item.payload }}</pre>
       </div>
       {% else %}
-      <p class="empty">No active destinations to preview for this tenant.</p>
+      <p class="empty">No active destinations to preview for this tenant.
+        <a href="{{ url_for('admin.destinations', tenant=tenant.id if tenant else None) }}">Add or enable a destination</a>.</p>
       {% endfor %}
     {% endif %}
   </div>
@@ -92,7 +98,7 @@
     <h2>Recent Incoming Events</h2>
     <div class="table-wrap">
       <table class="table table-cards">
-        <thead><tr><th>Name</th><th>Event id</th><th>Match keys</th><th>Origin</th></tr></thead>
+        <thead><tr><th scope="col">Name</th><th scope="col">Event id</th><th scope="col">Match keys</th><th scope="col">Origin</th></tr></thead>
         <tbody>
           {% for ev in recent_events %}
           <tr>
@@ -104,7 +110,8 @@
             <td data-label="Origin" class="muted">{{ ev.source_origin or '—' }}</td>
           </tr>
           {% else %}
-          <tr><td colspan="4" class="empty">No events yet.</td></tr>
+          <tr><td colspan="4" class="empty">No events yet.
+            <a href="{{ url_for('admin.settings', tenant=tenant.id if tenant else None) }}">Check keys and allowed origins</a>.</td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -115,7 +122,7 @@
     <h2>Recent Outbound Deliveries</h2>
     <div class="table-wrap">
       <table class="table table-cards">
-        <thead><tr><th>Dest</th><th>Status</th><th>Code</th><th>Error</th></tr></thead>
+        <thead><tr><th scope="col">Dest</th><th scope="col">Status</th><th scope="col">Code</th><th scope="col">Error</th></tr></thead>
         <tbody>
           {% for d in recent_deliveries %}
           <tr>
@@ -125,7 +132,9 @@
             <td data-label="Error" class="muted">{{ (d.last_error or '—')[:80] }}</td>
           </tr>
           {% else %}
-          <tr><td colspan="4" class="empty">No deliveries yet.</td></tr>
+          <tr><td colspan="4" class="empty">No deliveries yet.
+            <a href="{{ url_for('admin.destinations', tenant=tenant.id if tenant else None) }}">Configure a destination</a>
+            so events have somewhere to go.</td></tr>
           {% endfor %}
         </tbody>
       </table>

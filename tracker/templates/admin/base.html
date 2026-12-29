@@ -4,53 +4,81 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>{% block title %}pytracking{% endblock %}</title>
 <link rel="stylesheet" href="{{ url_for('static', filename='admin.css') }}">
 <script src="{{ url_for('static', filename='htmx.min.js') }}" defer></script>
+<noscript><style>
+@media (max-width: 900px) {
+  .nav-toggle { display: none; }
+  .shell-nav { display: flex; }
+  .shell-meta { display: flex; }
+}
+</style></noscript>
 </head>
 <body>
+{% set nav_tenant = nav_tenant_id if nav_tenant_id else ('all' if super_admin else None) %}
+<a class="skip-link" href="#main">Skip to main content</a>
 <header class="shell-header">
-  <a class="brand" href="{{ url_for('admin.overview') }}">pytracking</a>
+  <a class="brand" href="{{ url_for('admin.overview', tenant=nav_tenant) }}">pytracking</a>
   {% if user %}
   <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="shell-nav"
           onclick="var n=document.getElementById('shell-nav'),m=document.getElementById('shell-meta');var o=n.classList.toggle('open');m.classList.toggle('open',o);this.setAttribute('aria-expanded',o?'true':'false');">
-    Menu{% if tenant %} · {{ tenant.slug }}{% endif %}
+    Menu{% if super_admin %} · {{ switcher_tenant.slug if switcher_tenant else 'All tenants' }}{% elif tenant %} · {{ tenant.slug }}{% endif %}
   </button>
-  <nav class="shell-nav" id="shell-nav">
-    <a class="{% if request.endpoint == 'admin.overview' %}active{% endif %}"
-       href="{{ url_for('admin.overview', tenant=tenant.id if tenant else None) }}">Overview</a>
-    <a class="{% if request.endpoint in ('admin.events', 'admin.event_detail') %}active{% endif %}"
-       href="{{ url_for('admin.events', tenant=tenant.id if tenant else None) }}">Events</a>
-    <a class="{% if request.endpoint == 'admin.deliveries' %}active{% endif %}"
-       href="{{ url_for('admin.deliveries', tenant=tenant.id if tenant else None) }}">Deliveries</a>
-    <a class="{% if request.endpoint in ('admin.destinations', 'admin.destination_form') %}active{% endif %}"
-       href="{{ url_for('admin.destinations', tenant=tenant.id if tenant else None) }}">Destinations</a>
-    <a class="{% if request.endpoint == 'admin.settings' %}active{% endif %}"
-       href="{{ url_for('admin.settings', tenant=tenant.id if tenant else None) }}">Sources &amp; SDK</a>
-    <a class="{% if request.endpoint == 'admin.debug' %}active{% endif %}"
-       href="{{ url_for('admin.debug', tenant=tenant.id if tenant else None) }}">Debugger</a>
-    <a class="{% if request.endpoint == 'admin.system_health' %}active{% endif %}"
-       href="{{ url_for('admin.system_health', tenant=tenant.id if tenant else None) }}">System</a>
+  <nav class="shell-nav" id="shell-nav" aria-label="Admin">
+    <a class="{% if request.endpoint == 'admin.overview' %}active{% endif %}"{% if request.endpoint == 'admin.overview' %} aria-current="page"{% endif %}
+       href="{{ url_for('admin.overview', tenant=nav_tenant) }}">Overview</a>
+    <a class="{% if request.endpoint in ('admin.events', 'admin.event_detail') %}active{% endif %}"{% if request.endpoint in ('admin.events', 'admin.event_detail') %} aria-current="page"{% endif %}
+       href="{{ url_for('admin.events', tenant=nav_tenant) }}">Events</a>
+    <a class="{% if request.endpoint == 'admin.deliveries' %}active{% endif %}"{% if request.endpoint == 'admin.deliveries' %} aria-current="page"{% endif %}
+       href="{{ url_for('admin.deliveries', tenant=nav_tenant) }}">Deliveries</a>
+    <a class="{% if request.endpoint in ('admin.destinations', 'admin.destination_form') %}active{% endif %}"{% if request.endpoint in ('admin.destinations', 'admin.destination_form') %} aria-current="page"{% endif %}
+       href="{{ url_for('admin.destinations', tenant=nav_tenant) }}">Destinations</a>
+    <a class="{% if request.endpoint == 'admin.settings' %}active{% endif %}"{% if request.endpoint == 'admin.settings' %} aria-current="page"{% endif %}
+       href="{{ url_for('admin.settings', tenant=nav_tenant) }}">Sources &amp; SDK</a>
+    <a class="{% if request.endpoint == 'admin.debug' %}active{% endif %}"{% if request.endpoint == 'admin.debug' %} aria-current="page"{% endif %}
+       href="{{ url_for('admin.debug', tenant=nav_tenant) }}">Debugger</a>
+    <a class="{% if request.endpoint == 'admin.system_health' %}active{% endif %}"{% if request.endpoint == 'admin.system_health' %} aria-current="page"{% endif %}
+       href="{{ url_for('admin.system_health', tenant=nav_tenant) }}">System</a>
     {% if super_admin %}
-    <a class="{% if request.endpoint == 'admin.tenants' %}active{% endif %}"
-       href="{{ url_for('admin.tenants') }}">Tenants</a>
+    <a class="{% if request.endpoint == 'admin.tenants' %}active{% endif %}"{% if request.endpoint == 'admin.tenants' %} aria-current="page"{% endif %}
+       href="{{ url_for('admin.tenants', tenant=nav_tenant) }}">Tenants</a>
     {% endif %}
     {% if user.role != 'viewer' %}
-    <a class="{% if request.endpoint == 'admin.users' %}active{% endif %}"
-       href="{{ url_for('admin.users', tenant=tenant.id if tenant else None) }}">Users</a>
+    <a class="{% if request.endpoint == 'admin.users' %}active{% endif %}"{% if request.endpoint == 'admin.users' %} aria-current="page"{% endif %}
+       href="{{ url_for('admin.users', tenant=nav_tenant) }}">Users</a>
     {% endif %}
     {% if super_admin %}
-    <a class="{% if request.endpoint == 'admin.landing_settings' %}active{% endif %}"
-       href="{{ url_for('admin.landing_settings') }}">Landing</a>
+    <a class="{% if request.endpoint == 'admin.landing_settings' %}active{% endif %}"{% if request.endpoint == 'admin.landing_settings' %} aria-current="page"{% endif %}
+       href="{{ url_for('admin.landing_settings', tenant=nav_tenant) }}">Landing</a>
     {% endif %}
-    <a class="{% if request.endpoint == 'admin.opinions' %}active{% endif %}"
-       href="{{ url_for('admin.opinions', tenant=tenant.id if tenant else None) }}">Audit</a>
-    <a class="{% if request.endpoint == 'admin.profile' %}active{% endif %}"
-       href="{{ url_for('admin.profile', tenant=tenant.id if tenant else None) }}">Profile</a>
+    <a class="{% if request.endpoint == 'admin.opinions' %}active{% endif %}"{% if request.endpoint == 'admin.opinions' %} aria-current="page"{% endif %}
+       href="{{ url_for('admin.opinions', tenant=nav_tenant) }}">Audit</a>
+    <a class="{% if request.endpoint == 'admin.profile' %}active{% endif %}"{% if request.endpoint == 'admin.profile' %} aria-current="page"{% endif %}
+       href="{{ url_for('admin.profile', tenant=nav_tenant) }}">Profile</a>
   </nav>
-  <div class="shell-meta" id="shell-meta"><button class="theme-toggle" type="button" aria-label="Toggle theme" onclick="var t=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=t;try{localStorage.setItem('pt-theme',t)}catch(e){}">◐</button>
-    {% if tenant %}<span class="tenant-tag">{{ tenant.slug }}</span>{% endif %}
-    <a class="who" href="{{ url_for('admin.profile', tenant=tenant.id if tenant else None) }}">{{ user.name or user.username or user.email }}</a>
+  <div class="shell-meta" id="shell-meta">
+    {% if super_admin %}
+    <form class="tenant-switcher" method="get" action="{{ request.path }}">
+      <label class="sr-only" for="tenant-switcher">Tenant</label>
+      {% for key in ('name', 'q', 'status') %}
+      {% if request.args.get(key) %}<input type="hidden" name="{{ key }}" value="{{ request.args.get(key) }}">{% endif %}
+      {% endfor %}
+      <select id="tenant-switcher" name="tenant">
+        <option value="all" {% if not nav_tenant_id %}selected{% endif %}>All tenants</option>
+        {% for t in switcher_tenants %}
+        <option value="{{ t.id }}" {% if nav_tenant_id == t.id %}selected{% endif %}>{{ t.name }} ({{ t.slug }})</option>
+        {% endfor %}
+      </select>
+      <button class="btn btn-ghost btn-sm" type="submit">Switch</button>
+    </form>
+    <span class="tenant-tag">{{ switcher_tenant.slug if switcher_tenant else 'All tenants' }}</span>
+    {% elif tenant %}
+    <span class="tenant-tag">{{ tenant.slug }}</span>
+    {% endif %}
+    <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Dark theme" aria-pressed="false" title="Toggle dark theme">◐</button>
+    <a class="who" href="{{ url_for('admin.profile', tenant=nav_tenant) }}">{{ user.name or user.username or user.email }}</a>
     <form method="post" action="{{ url_for('admin.logout') }}" class="inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button class="btn btn-ghost btn-sm" type="submit">Sign out</button>
@@ -59,11 +87,16 @@
   {% endif %}
 </header>
 
-<main class="shell-main">
+<main class="shell-main" id="main" tabindex="-1">
   {% with messages = get_flashed_messages(with_categories=true) %}
     {% if messages %}
       {% for category, message in messages %}
-        <div class="notice notice-{{ category or 'info' }}">{{ message }}</div>
+        {% set severity = category if category in ('success', 'warning', 'error', 'info') else 'info' %}
+        <div class="notice notice-{{ severity }}"
+             role="{{ 'alert' if severity in ('error', 'warning') else 'status' }}">
+          <strong>{{ {'success': 'Success', 'warning': 'Warning', 'error': 'Error', 'info': 'Info'}[severity] }}:</strong>
+          {{ message }}
+        </div>
       {% endfor %}
     {% endif %}
   {% endwith %}
@@ -75,18 +108,92 @@
   <a href="https://github.com/OmniTx/pytracking">source</a>
 </footer>
 
+<span class="sr-only" id="copy-status" role="status" aria-live="polite"></span>
 <script>
-document.addEventListener("click", function (e) {
-  var btn = e.target.closest("[data-copy-target]");
-  if (!btn) return;
-  var el = document.getElementById(btn.getAttribute("data-copy-target"));
-  if (!el || !navigator.clipboard) return;
-  navigator.clipboard.writeText(el.textContent).then(function () {
+(function () {
+  var toggle = document.getElementById("theme-toggle");
+  function syncToggle() {
+    if (toggle) {
+      toggle.setAttribute("aria-pressed",
+        document.documentElement.dataset.theme === "dark" ? "true" : "false");
+    }
+  }
+  syncToggle();
+  if (toggle) {
+    toggle.addEventListener("click", function () {
+      var t = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+      document.documentElement.dataset.theme = t;
+      try { localStorage.setItem("pt-theme", t); } catch (e) {}
+      syncToggle();
+    });
+  }
+
+  var copyStatus = document.getElementById("copy-status");
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest("[data-copy-target]");
+    if (!btn) return;
+    var el = document.getElementById(btn.getAttribute("data-copy-target"));
     var prev = btn.textContent;
-    btn.textContent = "Copied";
-    setTimeout(function () { btn.textContent = prev; }, 1400);
+    function done(ok) {
+      btn.textContent = ok ? "Copied" : "Copy failed";
+      if (copyStatus) {
+        copyStatus.textContent = ok
+          ? "Copied to clipboard."
+          : "Copy failed. Select the text and copy it manually.";
+      }
+      setTimeout(function () { btn.textContent = prev; }, 1800);
+    }
+    if (!el || !navigator.clipboard || !navigator.clipboard.writeText) {
+      done(false);
+      return;
+    }
+    navigator.clipboard.writeText(el.textContent).then(
+      function () { done(true); },
+      function () { done(false); });
   });
-});
+
+  // Disable submit buttons once a POST is on its way, so a double click
+  // cannot create two keys, destinations or test sends. Confirm dialogs
+  // that cancel set defaultPrevented before this bubble-phase handler.
+  document.addEventListener("submit", function (e) {
+    var form = e.target;
+    if (e.defaultPrevented || !form || form.method.toLowerCase() !== "post") return;
+    if (form.hasAttribute("data-no-disable")) return;
+    var submitter = e.submitter;
+    if (submitter && submitter.name) {
+      // Preserve the clicked button's name/value (e.g. mode=send,
+      // action=reset) even though it is about to be disabled.
+      var mirror = document.createElement("input");
+      mirror.type = "hidden";
+      mirror.name = submitter.name;
+      mirror.value = submitter.value;
+      form.appendChild(mirror);
+    }
+    form.setAttribute("aria-busy", "true");
+    form.querySelectorAll(
+      'button[type="submit"], input[type="submit"]').forEach(function (b) {
+        b.disabled = true;
+      });
+  });
+  document.addEventListener("htmx:afterRequest", function (e) {
+    var form = e.target.closest ? e.target.closest("form") : null;
+    if (!form) return;
+    form.removeAttribute("aria-busy");
+    form.querySelectorAll(
+      'button[type="submit"], input[type="submit"]').forEach(function (b) {
+        b.disabled = false;
+      });
+  });
+  window.addEventListener("pageshow", function () {
+    document.querySelectorAll('form[aria-busy="true"]').forEach(function (form) {
+      form.removeAttribute("aria-busy");
+      form.querySelectorAll(
+        'button[type="submit"], input[type="submit"]').forEach(function (b) {
+          b.disabled = false;
+        });
+    });
+  });
+})();
 </script>
 </body>
 </html>

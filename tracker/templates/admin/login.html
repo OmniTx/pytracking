@@ -5,11 +5,11 @@
 <div class="panel narrow">
   <h1 style="margin-bottom:1rem">Sign in</h1>
   {% if setup_required %}
-    <div class="notice notice-warning">
+    <div class="notice notice-warning" role="alert"><strong>Warning:</strong>
       No accounts exist yet. <a href="{{ url_for('admin.setup') }}">Run the setup wizard</a>.
     </div>
   {% endif %}
-  {% if error %}<div class="notice notice-error">{{ error }}</div>{% endif %}
+  {% if error %}<div class="notice notice-error" role="alert"><strong>Error:</strong> {{ error }}</div>{% endif %}
   <form method="post" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf }}">
     <label for="email">Email or username</label>

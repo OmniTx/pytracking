@@ -8,10 +8,11 @@
 <div class="panel">
   <div class="table-wrap">
     <table class="table table-cards">
-      <thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead>
+      <thead><tr>{% if show_tenant_col %}<th scope="col">Tenant</th>{% endif %}<th scope="col">When</th><th scope="col">Actor</th><th scope="col">Action</th><th scope="col">Target</th><th scope="col">Detail</th></tr></thead>
       <tbody>
         {% for row in rows %}
         <tr>
+          {% if show_tenant_col %}<td data-label="Tenant">{{ row.tenant_label }}</td>{% endif %}
           <td data-label="When" class="muted">{{ row.created_at | localtime }}</td>
           <td data-label="Actor">{{ row.actor_email or '—' }}</td>
           <td data-label="Action"><code>{{ row.action }}</code></td>
@@ -19,10 +20,14 @@
           <td data-label="Detail" class="muted">{{ row.detail or '' }}</td>
         </tr>
         {% else %}
-        <tr><td colspan="5" class="empty">No entries yet.</td></tr>
+        <tr><td colspan="{{ 6 if show_tenant_col else 5 }}" class="empty">No entries yet.
+          Actions you take in the admin will be recorded here.</td></tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
+  {% if truncated %}
+  <p class="hint" style="margin-top:.75rem">Showing the latest 200 audit entries. Older entries are not shown{% if super_admin and not tenant %}; pick a tenant to narrow the log{% endif %}.</p>
+  {% endif %}
 </div>
 {% endblock %}

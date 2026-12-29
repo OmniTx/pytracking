@@ -1,6 +1,7 @@
 {# SPDX-License-Identifier: Apache-2.0 #}
 {% if d %}
 <tr>
+  {% if show_tenant_col %}<td data-label="Tenant">{{ d.tenant_label }}</td>{% endif %}
   <td data-label="Id">{{ d.id }}</td>
   <td data-label="Event">{% if d.event_row_id %}#{{ d.event_row_id }}{% else %}—{% endif %}</td>
   <td data-label="Destination"><span class="pill pill-{{ d.destination_type or 'disabled' }}">{{ d.destination_type or d.destination_id }}</span></td>
@@ -12,5 +13,5 @@
   <td class="actions"></td>
 </tr>
 {% else %}
-<tr><td colspan="8" class="empty">That delivery is no longer available.</td></tr>
+<tr><td colspan="{{ 10 if show_tenant_col else 9 }}" class="empty">That delivery is no longer available.</td></tr>
 {% endif %}
