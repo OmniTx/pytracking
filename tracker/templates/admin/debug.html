@@ -70,6 +70,7 @@
     {% endif %}
   </div>
 
+  {% if super_admin %}
   <div class="panel">
     <div class="panel-head">
       <h2>Debug Log Tail</h2>
@@ -83,6 +84,7 @@
     <p class="empty">No entries in <code>pytracking-debug.log</code>. Set <code>PYTRACKING_DEBUG=1</code> to log silent-reject reasons and tracebacks.</p>
     {% endif %}
   </div>
+  {% endif %}
 </div>
 
 <div class="grid-2">

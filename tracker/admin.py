@@ -121,6 +121,12 @@ def current_user():
         _forget_current_user()
         session.clear()
         return None
+    if not is_super(user) and _tenant_disabled(user.get("tenant_id")):
+        # A disabled tenant's users lose access immediately, like a
+        # deactivated account; super admins keep access so they can fix it.
+        _forget_current_user()
+        session.clear()
+        return None
     # Holding the environ itself, not its id, so a recycled id cannot match.
     g.admin_current_user = (request.environ, user_id, user)
     return user
@@ -133,6 +139,28 @@ def _forget_current_user():
 
 def is_super(user):
     return bool(user) and user["role"] == "super_admin"
+
+
+def can_write(user):
+    """True for roles allowed to change tenant data (not ``viewer``)."""
+    return bool(user) and user["role"] in ("super_admin", "tenant_admin")
+
+
+def _tenant_disabled(tenant_id):
+    """True only when the tenant row exists and its status is disabled.
+
+    A missing row or a store without tenant lookups reads as not disabled:
+    the default (active) behaviour is preserved and only an explicit
+    ``disabled`` status blocks anyone.
+    """
+    if tenant_id is None:
+        return False
+    tenants = getattr(get_stores(), "tenants", None)
+    get_tenant = getattr(tenants, "get_tenant", None)
+    if get_tenant is None:
+        return False
+    record = get_tenant(tenant_id)
+    return bool(record) and record.get("status") == "disabled"
 
 
 def scoped_tenant(user, requested=None):
@@ -217,11 +245,41 @@ def super_required(view):
     return wrapped
 
 
-def audit(action, target_type=None, target_id=None, detail=None):
+def write_required(view):
+    """Refuse viewers (read-only role) on state-changing routes with 403."""
+    @functools.wraps(view)
+    def wrapped(*args, **kwargs):
+        user = current_user()
+        if not user:
+            return _login_redirect()
+        if not can_write(user):
+            message = ("Your role is read-only (viewer), so this change "
+                       "was not made.")
+            flash(message, "warning")
+            return (message, 403)
+        return view(*args, **kwargs)
+    return wrapped
+
+
+#: Sentinel so audit() can tell "no tenant given" from an explicit None
+#: (a genuinely global action, e.g. the landing page).
+_AUDIT_TENANT_UNSET = object()
+
+
+def audit(action, target_type=None, target_id=None, detail=None,
+          tenant_id=_AUDIT_TENANT_UNSET):
     user = current_user()
+    if tenant_id is _AUDIT_TENANT_UNSET:
+        # Attribute to the tenant the request acted on, not the actor's own
+        # tenant: a super admin (tenant_id=None) working on a tenant must
+        # land in that tenant's audit log.
+        requested = request.form.get("tenant", type=int)
+        if requested is None:
+            requested = request.args.get("tenant", type=int)
+        tenant_id = scoped_tenant(user, requested) if user else None
     stores = get_stores()
     stores.admin.audit(
-        tenant_id=(user["tenant_id"] if user else None),
+        tenant_id=tenant_id,
         actor=user,
         action=action,
         target_type=target_type,
@@ -271,8 +329,12 @@ def login():
         else:
             lookup = getattr(stores.admin, "find_user_for_login", None)
             user = lookup(email) if lookup is not None else stores.admin.find_user_by_email(email)
-            if user and user["active"] and auth.verify_password(
-                    user["password_hash"], password):
+            password_ok = bool(user and user["active"]
+                               and auth.verify_password(
+                                   user["password_hash"], password))
+            disabled = bool(password_ok and user["role"] != "super_admin"
+                            and _tenant_disabled(user.get("tenant_id")))
+            if password_ok and not disabled:
                 throttle.record(email, ip_hash, True)
                 stores.admin.clear_failures(email)
                 stores.admin.touch_login(user["id"])
@@ -287,11 +349,19 @@ def login():
                                    detail=None, ip_hash=ip_hash)
                 return redirect(safe_next(request.args.get("next"))
                                 or url_for("admin.overview"))
-            throttle.record(email, ip_hash, False)
-            stores.admin.audit(None, None, "login.failed",
-                               detail=email[:120], ip_hash=ip_hash)
-            # One message for unknown account and wrong password alike.
-            error = "Email or password is incorrect."
+            if disabled:
+                # Correct password, but the tenant is disabled. Say so:
+                # the credential already proved itself, so this leaks
+                # nothing a wrong-password probe could use.
+                stores.admin.audit(user["tenant_id"], user,
+                                   "login.disabled_tenant", ip_hash=ip_hash)
+                error = "This tenant is disabled. Contact your administrator."
+            else:
+                throttle.record(email, ip_hash, False)
+                stores.admin.audit(None, None, "login.failed",
+                                   detail=email[:120], ip_hash=ip_hash)
+                # One message for unknown account and wrong password alike.
+                error = "Email or password is incorrect."
 
     return render_template("admin/login.html", error=error, email=email,
                            csrf=csrf_token(), setup_required=_needs_setup())
@@ -314,7 +384,7 @@ def logout():
     if require_csrf():
         user = current_user()
         if user:
-            audit("logout")
+            audit("logout", tenant_id=user["tenant_id"])
         session.clear()
         _forget_current_user()
     return redirect(url_for("admin.login"))
@@ -403,7 +473,8 @@ def profile():
                 else:
                     stores.admin.set_password(user["id"], auth.hash_password(new_pw))
                     _forget_current_user()
-                    audit("password.change", "user", user["id"])
+                    audit("password.change", "user", user["id"],
+                      tenant_id=user["tenant_id"])
                     flash("Password updated.", "success")
             return redirect(url_for("admin.profile", tenant=tenant_id))
 
@@ -426,7 +497,8 @@ def profile():
                 user["id"], email, name=name or None, username=username or None
             )
             _forget_current_user()
-            audit("profile.update", "user", user["id"], email)
+            audit("profile.update", "user", user["id"], email,
+                  tenant_id=user["tenant_id"])
             flash("Profile saved.", "success")
         except Exception as exc:
             msg = str(exc)
@@ -465,7 +537,8 @@ def change_password():
 
     stores.admin.set_password(user["id"], auth.hash_password(new_pw))
     _forget_current_user()
-    audit("password.change", "user", user["id"])
+    audit("password.change", "user", user["id"],
+          tenant_id=user["tenant_id"])
     flash("Password updated.", "success")
     return redirect(url_for("admin.profile"))
 
@@ -630,10 +703,32 @@ def inject_globals():
             "timezone_label": tz.timezone_label()}
 
 
+def _valid_tenant_id(user, requested):
+    """Scoped tenant id, or None when a super named a tenant that is absent.
+
+    An unknown ``?tenant=``/form tenant must not 500 or silently scope
+    queries to a phantom tenant: it reads as "no tenant picked", with a
+    flash saying so. Tenant users are pinned to their own tenant either
+    way, so only a super admin's explicit pick is validated.
+    """
+    tenant_id = scoped_tenant(user, requested)
+    if is_super(user) and tenant_id is not None:
+        tenants = getattr(get_stores(), "tenants", None)
+        get_tenant = getattr(tenants, "get_tenant", None)
+        if get_tenant is not None and get_tenant(tenant_id) is None:
+            flash("That tenant does not exist.", "warning")
+            return None
+    return tenant_id
+
+
 def _tenant_arg(user):
     """The tenant id this request may touch, honouring ?tenant= for supers."""
-    requested = request.args.get("tenant", type=int)
-    return scoped_tenant(user, requested)
+    return _valid_tenant_id(user, request.args.get("tenant", type=int))
+
+
+def _form_tenant(user):
+    """The tenant id a POST may touch, honouring the form tenant for supers."""
+    return _valid_tenant_id(user, request.form.get("tenant", type=int))
 
 
 def _tenant_record(tenant_id):
@@ -1033,12 +1128,13 @@ def destinations():
 
 @bp.route("/destinations/new", methods=["POST"])
 @login_required
+@write_required
 def destination_new():
     if not require_csrf():
         flash("Your session expired. Try again.", "error")
         return redirect(url_for("admin.destinations"))
     user = current_user()
-    tenant_id = scoped_tenant(user, request.form.get("tenant", type=int))
+    tenant_id = _form_tenant(user)
     if tenant_id is None:
         flash("Pick a tenant first.", "warning")
         return redirect(url_for("admin.destinations"))
@@ -1051,7 +1147,7 @@ def destination_new():
             return redirect(url_for("admin.destinations", tenant=tenant_id))
     get_stores().tenants.save_destination(
         tenant_id, dest_type, request.form.get("name") or "live", config)
-    audit("destination.create", "destination", None, dest_type)
+    audit("destination.create", "destination", None, dest_type, tenant_id=tenant_id)
     flash("Destination added.", "success")
     return redirect(url_for("admin.destinations", tenant=tenant_id))
 
@@ -1075,17 +1171,20 @@ def destination_form(destination_id):
 
 @bp.route("/destinations/<int:destination_id>", methods=["POST"])
 @login_required
+@write_required
 def destination_save(destination_id):
     if not require_csrf():
         flash("Your session expired. Try again.", "error")
         return redirect(url_for("admin.destinations"))
     stores = get_stores()
     user = current_user()
-    tenant_id = scoped_tenant(user, request.form.get("tenant", type=int))
+    tenant_id = _form_tenant(user)
     existing = stores.tenants.get_destination(destination_id, tenant_id)
     if existing is None:
         flash("That destination does not exist for this tenant.", "warning")
         return redirect(url_for("admin.destinations"))
+    # A super acting from the global list picked no tenant; the row knows.
+    audit_tenant = tenant_id if tenant_id is not None else existing.get("tenant_id")
 
     dest_type, config = _destination_fields(request.form, existing)
     if dest_type == "server_template":
@@ -1108,7 +1207,7 @@ def destination_save(destination_id):
               "PYTRACKING_SECRET_KEY is probably not the key that encrypted "
               "this row.", "error")
         audit("destination.update_blocked", "destination", destination_id,
-              "config unreadable")
+              "config unreadable", tenant_id=audit_tenant)
         return redirect(url_for("admin.destinations", tenant=tenant_id))
 
     try:
@@ -1118,7 +1217,7 @@ def destination_save(destination_id):
     except Exception as exc:
         flash("Save failed: {0}: {1}".format(type(exc).__name__, exc), "error")
         audit("destination.update_failed", "destination", destination_id,
-              "{0}: {1}".format(type(exc).__name__, exc))
+              "{0}: {1}".format(type(exc).__name__, exc), tenant_id=audit_tenant)
         return redirect(url_for("admin.destination_form",
                                 destination_id=destination_id,
                                 tenant=tenant_id))
@@ -1139,29 +1238,33 @@ def destination_save(destination_id):
               "of {1!r}. Check PYTRACKING_SECRET_KEY matches the key that "
               "encrypted this row.".format(actual, expected), "error")
         audit("destination.verify_failed", "destination", destination_id,
-              "wanted {0!r} got {1!r}".format(expected, actual))
+              "wanted {0!r} got {1!r}".format(expected, actual),
+              tenant_id=audit_tenant)
         return redirect(url_for("admin.destinations", tenant=tenant_id))
 
-    audit("destination.update", "destination", destination_id, dest_type)
+    audit("destination.update", "destination", destination_id, dest_type,
+          tenant_id=audit_tenant)
     flash("Destination saved.", "success")
     return redirect(url_for("admin.destinations", tenant=tenant_id))
 
 
 @bp.route("/destinations/<int:destination_id>/toggle", methods=["POST"])
 @login_required
+@write_required
 def destination_toggle(destination_id):
     if not require_csrf():
         flash("Your session expired. Try again.", "error")
         return redirect(url_for("admin.destinations"))
     stores = get_stores()
-    tenant_id = scoped_tenant(current_user(),
-                              request.form.get("tenant", type=int))
+    tenant_id = _form_tenant(current_user())
     existing = stores.tenants.get_destination(destination_id, tenant_id)
     if existing:
         stores.tenants.set_destination_active(
             destination_id, tenant_id, not existing["active"])
         audit("destination.toggle", "destination", destination_id,
-              "active={0}".format(not existing["active"]))
+              "active={0}".format(not existing["active"]),
+              tenant_id=tenant_id if tenant_id is not None
+              else existing.get("tenant_id"))
     return redirect(url_for("admin.destinations", tenant=tenant_id))
 
 
@@ -1205,6 +1308,7 @@ def _build_test_sample(tenant_id, event_name="page_view",
 
 @bp.route("/destinations/<int:destination_id>/test", methods=["POST"])
 @login_required
+@write_required
 def destination_test(destination_id):
     """Send one synthetic event to a destination, synchronously.
 
@@ -1215,8 +1319,7 @@ def destination_test(destination_id):
         flash("Your session expired. Try again.", "error")
         return redirect(url_for("admin.destinations"))
     stores = get_stores()
-    tenant_id = scoped_tenant(current_user(),
-                              request.form.get("tenant", type=int))
+    tenant_id = _form_tenant(current_user())
     row = stores.tenants.get_destination(destination_id, tenant_id)
     if row is None:
         flash("That destination does not exist for this tenant.", "warning")
@@ -1234,7 +1337,7 @@ def destination_test(destination_id):
     except Exception as exc:
         flash("Test failed: {0}: {1}".format(type(exc).__name__, exc), "error")
         audit("destination.test", "destination", destination_id,
-              "transport error")
+              "transport error", tenant_id=tenant_id if tenant_id is not None else row.get("tenant_id"))
         return redirect(url_for("admin.destinations", tenant=tenant_id))
 
     if verdict == SUCCESS:
@@ -1251,7 +1354,7 @@ def destination_test(destination_id):
         flash("Test event returned {0} (HTTP {1}): {2}".format(
             verdict, status_code, _provider_message(body)), "error")
     audit("destination.test", "destination", destination_id,
-          "{0} http={1}".format(verdict, status_code))
+          "{0} http={1}".format(verdict, status_code), tenant_id=tenant_id if tenant_id is not None else row.get("tenant_id"))
     return redirect(url_for("admin.destinations", tenant=tenant_id))
 
 
@@ -1310,16 +1413,17 @@ def deliveries():
 
 @bp.route("/deliveries/requeue-all", methods=["POST"])
 @login_required
+@write_required
 def delivery_requeue_all():
     if not require_csrf():
         flash("Your session expired. Try again.", "error")
         return redirect(url_for("admin.deliveries"))
     stores = get_stores()
-    tenant_id = scoped_tenant(current_user(),
-                              request.form.get("tenant", type=int))
+    tenant_id = _form_tenant(current_user())
     requeue_all = getattr(stores.tenants, "requeue_all_dead", None)
     count = requeue_all(tenant_id) if requeue_all is not None else 0
-    audit("delivery.requeue_all", "delivery", None, "count={0}".format(count))
+    audit("delivery.requeue_all", "delivery", None,
+          "count={0}".format(count), tenant_id=tenant_id)
     flash("Requeued {0} dead delivery(ies).".format(count),
           "success" if count else "warning")
     return redirect(url_for("admin.deliveries", tenant=tenant_id))
@@ -1327,23 +1431,31 @@ def delivery_requeue_all():
 
 @bp.route("/deliveries/flush", methods=["POST"])
 @login_required
+@write_required
 def delivery_flush():
     """Run one synchronous forwarder pass over pending deliveries now."""
     if not require_csrf():
         flash("Your session expired. Try again.", "error")
         return redirect(url_for("admin.deliveries"))
     stores = get_stores()
-    tenant_id = scoped_tenant(current_user(),
-                              request.form.get("tenant", type=int))
+    tenant_id = _form_tenant(current_user())
     from .forwarder import Forwarder
     from .store import MySQLStore
 
-    summary = Forwarder(MySQLStore(stores.connection), batch=50).run_once()
+    # Tenant-scoped: a tenant admin (or a super who picked a tenant) only
+    # flushes that tenant's queue. Only a super with no tenant picked
+    # flushes globally, and the counts then describe the whole queue.
+    forwarder = Forwarder(MySQLStore(stores.connection), batch=50)
+    if tenant_id is not None:
+        summary = forwarder.run_once(tenant_id=tenant_id)
+    else:
+        summary = forwarder.run_once()
     audit("delivery.flush", "delivery", None,
           "delivered={0} retried={1} dead={2}".format(
               summary.get("delivered", 0),
               summary.get("retried", 0),
-              summary.get("dead", 0)))
+              summary.get("dead", 0)),
+          tenant_id=tenant_id)
     flash("Flush complete: {0} delivered, {1} retried, {2} dead, {3} suppressed.".format(
         summary.get("delivered", 0),
         summary.get("retried", 0),
@@ -1355,6 +1467,7 @@ def delivery_flush():
 
 @bp.route("/deliveries/<int:delivery_id>/requeue", methods=["POST"])
 @login_required
+@write_required
 def delivery_requeue(delivery_id):
     if not require_csrf():
         if request.headers.get("HX-Request"):
@@ -1362,11 +1475,10 @@ def delivery_requeue(delivery_id):
         flash("Your session expired. Try again.", "error")
         return redirect(url_for("admin.deliveries"))
     stores = get_stores()
-    tenant_id = scoped_tenant(current_user(),
-                              request.form.get("tenant", type=int))
+    tenant_id = _form_tenant(current_user())
     changed = stores.tenants.requeue_delivery(delivery_id, tenant_id)
     audit("delivery.requeue" if changed else "delivery.requeue_denied",
-          "delivery", delivery_id)
+          "delivery", delivery_id, tenant_id=tenant_id)
     if request.headers.get("HX-Request"):
         rows = [r for r in stores.tenants.list_deliveries(tenant_id, limit=100)
                 if r["id"] == delivery_id]
@@ -1423,14 +1535,14 @@ def _push_key_tray(entry):
 
 @bp.route("/settings/keys", methods=["POST"])
 @login_required
+@write_required
 def key_new():
     if not require_csrf():
         flash("Your session expired. Try again.", "error")
         return redirect(url_for("admin.settings"))
     import secrets
 
-    tenant_id = scoped_tenant(current_user(),
-                              request.form.get("tenant", type=int))
+    tenant_id = _form_tenant(current_user())
     if tenant_id is None:
         flash("Pick a tenant first.", "warning")
         return redirect(url_for("admin.overview"))
@@ -1445,7 +1557,8 @@ def key_new():
         stores.tenants.add_key(tenant_id, sk, kind="server", server_secret=secret)
         _push_key_tray({"key": wk, "kind": "browser", "secret": None, "revealed": False})
         _push_key_tray({"key": sk, "kind": "server", "secret": secret, "revealed": False})
-        audit("key.create", "tenant_key", None, "browser+server pair")
+        audit("key.create", "tenant_key", None, "browser+server pair",
+              tenant_id=tenant_id)
         return redirect(url_for("admin.settings", tenant=tenant_id))
 
     # A server key authenticates by HMAC instead of an Origin header, so it
@@ -1457,37 +1570,37 @@ def key_new():
                            server_secret=server_secret)
     _push_key_tray({"key": write_key, "kind": kind, "secret": server_secret, "revealed": False})
     audit("key.create", "tenant_key", None,
-          "{0} key".format(kind))
+          "{0} key".format(kind), tenant_id=tenant_id)
     return redirect(url_for("admin.settings", tenant=tenant_id))
 
 
 @bp.route("/settings/keys/<int:key_id>/toggle", methods=["POST"])
 @login_required
+@write_required
 def key_toggle(key_id):
     if not require_csrf():
         flash("Your session expired. Try again.", "error")
         return redirect(url_for("admin.settings"))
     stores = get_stores()
-    tenant_id = scoped_tenant(current_user(),
-                              request.form.get("tenant", type=int))
+    tenant_id = _form_tenant(current_user())
     rows = [k for k in stores.tenants.list_keys(tenant_id) if k["id"] == key_id]
     if rows:
         stores.tenants.set_key_active(key_id, tenant_id, not rows[0]["active"])
         audit("key.toggle", "tenant_key", key_id,
-              "active={0}".format(not rows[0]["active"]))
+              "active={0}".format(not rows[0]["active"]), tenant_id=tenant_id)
     return redirect(url_for("admin.settings", tenant=tenant_id))
 
 
 @bp.route("/settings/keys/<int:key_id>/reveal", methods=["POST"])
 @login_required
+@write_required
 def key_reveal(key_id):
     """Reveal a key's ``wk_``/``sk_`` identifier in the banner tray for copying."""
     if not require_csrf():
         flash("Your session expired. Try again.", "error")
         return redirect(url_for("admin.settings"))
     stores = get_stores()
-    tenant_id = scoped_tenant(current_user(),
-                              request.form.get("tenant", type=int))
+    tenant_id = _form_tenant(current_user())
     rows = [k for k in stores.tenants.list_keys(tenant_id) if k["id"] == key_id]
     if not rows:
         flash("Key not found.", "warning")
@@ -1498,7 +1611,7 @@ def key_reveal(key_id):
         "secret": None,
         "revealed": True,
     })
-    audit("key.reveal", "tenant_key", key_id)
+    audit("key.reveal", "tenant_key", key_id, tenant_id=tenant_id)
     return redirect(url_for("admin.settings", tenant=tenant_id))
 
 
@@ -1509,8 +1622,7 @@ def key_dismiss():
     if not require_csrf():
         flash("Your session expired. Try again.", "error")
         return redirect(url_for("admin.settings"))
-    tenant_id = scoped_tenant(current_user(),
-                              request.form.get("tenant", type=int))
+    tenant_id = _form_tenant(current_user())
     session.pop("new_keys", None)
     session.pop("new_key", None)
     session.pop("new_key_kind", None)
@@ -1521,18 +1633,19 @@ def key_dismiss():
 
 @bp.route("/settings/keys/<int:key_id>/delete", methods=["POST"])
 @login_required
+@write_required
 def key_delete(key_id):
     if not require_csrf():
         flash("Your session expired. Try again.", "error")
         return redirect(url_for("admin.settings"))
     stores = get_stores()
-    tenant_id = scoped_tenant(current_user(),
-                              request.form.get("tenant", type=int))
+    tenant_id = _form_tenant(current_user())
     if tenant_id is None:
         flash("Pick a tenant first.", "warning")
         return redirect(url_for("admin.overview"))
     deleted = stores.tenants.delete_key(key_id, tenant_id)
-    audit("key.delete" if deleted else "key.delete_denied", "tenant_key", key_id)
+    audit("key.delete" if deleted else "key.delete_denied", "tenant_key",
+          key_id, tenant_id=tenant_id)
     flash("Key deleted." if deleted else "Key not found.",
           "success" if deleted else "warning")
     return redirect(url_for("admin.settings", tenant=tenant_id))
@@ -1685,12 +1798,12 @@ def download_gtm_container():
 
 @bp.route("/settings/origins", methods=["POST"])
 @login_required
+@write_required
 def origin_new():
     if not require_csrf():
         flash("Your session expired. Try again.", "error")
         return redirect(url_for("admin.settings"))
-    tenant_id = scoped_tenant(current_user(),
-                              request.form.get("tenant", type=int))
+    tenant_id = _form_tenant(current_user())
     if tenant_id is None:
         flash("Pick a tenant first.", "warning")
         return redirect(url_for("admin.overview"))
@@ -1700,7 +1813,8 @@ def origin_new():
               "error")
         return redirect(url_for("admin.settings", tenant=tenant_id))
     added = get_stores().tenants.add_origin(tenant_id, origin)
-    audit("origin.add" if added else "origin.duplicate", "tenant_origin", None, origin)
+    audit("origin.add" if added else "origin.duplicate", "tenant_origin",
+          None, origin, tenant_id=tenant_id)
     flash("Origin added." if added else "That origin is already allowed.",
           "success" if added else "warning")
     return redirect(url_for("admin.settings", tenant=tenant_id))
@@ -1708,15 +1822,15 @@ def origin_new():
 
 @bp.route("/settings/origins/<int:origin_id>/delete", methods=["POST"])
 @login_required
+@write_required
 def origin_delete(origin_id):
     if not require_csrf():
         flash("Your session expired. Try again.", "error")
         return redirect(url_for("admin.settings"))
     stores = get_stores()
-    tenant_id = scoped_tenant(current_user(),
-                              request.form.get("tenant", type=int))
+    tenant_id = _form_tenant(current_user())
     stores.tenants.delete_origin(origin_id, tenant_id)
-    audit("origin.delete", "tenant_origin", origin_id)
+    audit("origin.delete", "tenant_origin", origin_id, tenant_id=tenant_id)
     return redirect(url_for("admin.settings", tenant=tenant_id))
 
 
@@ -1796,9 +1910,14 @@ def debug():
         if not require_csrf():
             flash("Your session expired. Try again.", "error")
             return redirect(url_for("admin.debug"))
-        target_tenant = scoped_tenant(user, request.form.get("tenant", type=int))
+        target_tenant = _form_tenant(user)
         event_name = (request.form.get("event_name") or "purchase").strip()[:64]
         mode = request.form.get("mode") or "preview"
+        if mode == "send" and not can_write(user):
+            message = ("Your role is read-only (viewer), so the test "
+                       "event was not sent.")
+            flash(message, "warning")
+            return (message, 403)
         if target_tenant is None:
             flash("Pick a tenant first.", "warning")
         else:
@@ -1856,7 +1975,8 @@ def debug():
                             "response": "{0}: {1}".format(type(exc).__name__, exc),
                             "payload": "—",
                         })
-                audit("debug.send_test", "tenant", target_tenant, event_name)
+                audit("debug.send_test", "tenant", target_tenant, event_name,
+                      tenant_id=target_tenant)
             else:
                 mapped_previews = []
                 for d in active_dests:
@@ -1910,10 +2030,13 @@ def debug():
         recent_deliveries=recent_deliveries,
         destinations=destinations_list,
         tenants=stores.tenants.list_tenants() if is_super(user) else [],
-        log_lines=_read_debug_log_tail(),
+        # The debug log is global (every tenant, plus tracebacks), so
+        # only a super admin sees it; tenants keep preview/send/recent.
+        log_lines=_read_debug_log_tail() if is_super(user) else [],
         sim_result=sim_result,
         live_results=live_results,
-        debug_enabled=(os.environ.get("PYTRACKING_DEBUG") == "1"),
+        debug_enabled=is_super(user) and
+        (os.environ.get("PYTRACKING_DEBUG") == "1"),
         tenant=_tenant_record(tenant_id),
     )
 
@@ -1934,7 +2057,10 @@ def system_health():
     profiles_fn = getattr(stores.tenants, "count_visitor_profiles", None)
     visitor_profiles = profiles_fn(tenant_id) if profiles_fn is not None else 0
 
-    checks = [
+    # Environment/security posture is global operator information, not
+    # tenant data: only a super admin gets the checks panel. Tenant users
+    # keep the tenant-scoped metrics below (least breakage).
+    checks = [] if not is_super(user) else [
         ("Encryption key (PYTRACKING_SECRET_KEY)", crypto.available(),
          "Configured" if crypto.available() else "Missing (credentials cannot be encrypted)"),
         ("IP salt (PYTRACKING_IP_SALT)", bool(os.environ.get("PYTRACKING_IP_SALT")),
@@ -1973,10 +2099,19 @@ def system_health():
 
 
 @bp.route("/audit")
-@super_required
+@login_required
 def opinions():
-    rows = get_stores().admin.list_audit(tenant_id=None, limit=200)
-    return render_template("admin/audit.html", rows=rows, tenant=None)
+    """Audit log: tenant users see only their tenant, super sees all.
+
+    Historical rows with tenant_id NULL (global actions, and super actions
+    from before attribution was recorded) stay super-only, because the
+    tenant query matches their tenant id exactly.
+    """
+    user = current_user()
+    tenant_id = _tenant_arg(user)
+    rows = get_stores().admin.list_audit(tenant_id=tenant_id, limit=200)
+    return render_template("admin/audit.html", rows=rows,
+                           tenant=_tenant_record(tenant_id))
 
 
 @bp.route("/landing", methods=["GET", "POST"])
@@ -1992,7 +2127,8 @@ def landing_settings():
             return redirect(url_for("admin.landing_settings"))
         if request.form.get("action") == "reset":
             saved = stores.admin.save_landing(dict(landing.DEFAULT_LANDING))
-            audit("landing.reset", "site_settings", None, saved["mode"])
+            audit("landing.reset", "site_settings", None, saved["mode"],
+                  tenant_id=None)
             flash("Landing page reset to default.", "success")
             return redirect(url_for("admin.landing_settings"))
 
@@ -2036,7 +2172,8 @@ def landing_settings():
                 cfg=landing.normalize_landing(payload),
                 tenant=None,
             )
-        audit("landing.save", "site_settings", None, "mode=" + saved["mode"])
+        audit("landing.save", "site_settings", None, "mode=" + saved["mode"],
+              tenant_id=None)
         flash("Landing page updated.", "success")
         return redirect(url_for("admin.landing_settings"))
 

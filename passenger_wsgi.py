@@ -358,12 +358,15 @@ def _find_tenant_by_write_key(conn, write_key):
 
     Raises :class:`UnknownWriteKey` when the key matches nothing. Older rows
     predate the ``kind`` column, so a missing value reads as ``'browser'``:
-    the strict behaviour either way.
+    the strict behaviour either way. A disabled tenant folds into
+    ``active=False``, so its keys reject exactly like an inactive key.
     """
     with conn.cursor() as cursor:
         cursor.execute(
-            "SELECT tenant_id, active, kind, server_secret "
-            "FROM tenant_keys WHERE write_key = %s LIMIT 1",
+            "SELECT k.tenant_id, (k.active AND EXISTS "
+            "(SELECT 1 FROM tenants t WHERE t.id = k.tenant_id "
+            "AND t.status = 'active')), k.kind, k.server_secret "
+            "FROM tenant_keys k WHERE k.write_key = %s LIMIT 1",
             (write_key,),
         )
         row = cursor.fetchone()
@@ -393,10 +396,14 @@ def _find_tenant_for_receiver(conn, write_key, origin):
     match byte-exact. A missing Origin (``None``) never matches, and a
     tenant with no configured origins matches nothing: fail closed, as
     before. Server keys ignore the flag and authenticate by signature.
+    A disabled tenant folds into ``active=False`` (silent 204, exactly
+    like an inactive key), in the same single query.
     """
     with conn.cursor() as cursor:
         cursor.execute(
-            "SELECT k.tenant_id, k.active, k.kind, k.server_secret, "
+            "SELECT k.tenant_id, (k.active AND EXISTS "
+            "(SELECT 1 FROM tenants t WHERE t.id = k.tenant_id "
+            "AND t.status = 'active')), k.kind, k.server_secret, "
             "EXISTS (SELECT 1 FROM tenant_origins o "
             "WHERE o.tenant_id = k.tenant_id AND o.origin = BINARY %s) "
             "FROM tenant_keys k WHERE k.write_key = %s LIMIT 1",

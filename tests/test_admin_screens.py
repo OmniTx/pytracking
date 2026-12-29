@@ -74,7 +74,10 @@ class FakeAdmin:
                                 "actor": actor, "target_id": target_id})
 
     def list_audit(self, tenant_id=None, limit=100):
-        return list(reversed(self.audit_rows))[:limit]
+        rows = self.audit_rows
+        if tenant_id is not None:
+            rows = [r for r in rows if r["tenant_id"] == tenant_id]
+        return list(reversed(rows))[:limit]
 
 
 class FakeTenants:
@@ -408,10 +411,10 @@ class AdminScreenTests(unittest.TestCase):
 
     # -- audit screen -----------------------------------------------------
 
-    def test_audit_screen_is_super_admin_only(self):
+    def test_audit_screen_is_open_to_tenant_users_scoped(self):
         self.login(user(tenant_id=TENANT_A))
         response = self.client.get("/admin/audit")
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 200)
 
     def test_super_admin_can_read_the_audit_screen(self):
         self.login(user(tenant_id=None, role="super_admin"))

@@ -26,6 +26,7 @@
 </div>
 
 <div class="grid-2">
+  {% if super_admin %}
   <div class="panel">
     <h2>Environment &amp; Security Checks</h2>
     <div class="table-wrap">
@@ -43,6 +44,7 @@
       </table>
     </div>
   </div>
+  {% endif %}
 
   <div class="panel">
     <h2>Forwarder &amp; Adapters</h2>
