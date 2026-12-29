@@ -86,6 +86,39 @@ class TenantScopingTests(unittest.TestCase):
         self.assertIn("tenant_id = %s", sql)
         self.assertEqual(args, (3, 7))
 
+    def test_get_destination_filters_by_id_and_tenant_in_sql(self):
+        # Not list-then-match in Python: that fetched and decrypted every
+        # destination's config to open one of them.
+        row = (20, 7, "meta", "live", 1, '{"pixel_id": "118"}', None,
+               "2026-01-01")
+        recorder = Recorder([row])
+        found = TenantStore(recorder).get_destination(20, tenant_id=7)
+        self.assertEqual(len(recorder.statements), 1)
+        sql, args = recorder.statements[0]
+        self.assertIn("WHERE id = %s", sql)
+        self.assertIn("tenant_id = %s", sql)
+        self.assertEqual(args, (20, 7))
+        self.assertEqual(found["id"], 20)
+        self.assertEqual(found["tenant_id"], 7)
+        self.assertTrue(found["active"])
+        self.assertEqual(found["config"], {"pixel_id": "118"})
+        self.assertFalse(found["encrypted"])
+
+    def test_get_destination_for_super_admin_has_no_tenant_filter(self):
+        row = (20, 7, "meta", "live", 1, "{}", None, "2026-01-01")
+        recorder = Recorder([row])
+        found = TenantStore(recorder).get_destination(20, tenant_id=None)
+        sql, args = recorder.statements[0]
+        self.assertIn("WHERE id = %s", sql)
+        self.assertNotIn("tenant_id = %s", sql)
+        self.assertEqual(args, (20,))
+        self.assertEqual(found["id"], 20)
+
+    def test_get_destination_missing_returns_none(self):
+        recorder = Recorder([None])
+        self.assertIsNone(
+            TenantStore(recorder).get_destination(999, tenant_id=7))
+
     def test_destination_delete_cannot_cross_tenants(self):
         recorder = run("delete_destination", None, destination_id=4, tenant_id=7)
         sql, args = recorder.statements[0]
