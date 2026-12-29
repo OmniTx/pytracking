@@ -7,6 +7,7 @@ claim fake models the row lock: claimed rows leave the due list, which is what
 makes a second concurrent run pick up different work.
 """
 
+import copy
 import os
 import sqlite3
 import sys
@@ -322,6 +323,186 @@ class MaterialiseScopeTests(unittest.TestCase):
         self.assertEqual(
             db.execute("SELECT COUNT(*) FROM deliveries"
                        " WHERE event_row_id = 201").fetchone()[0], 2)
+
+
+class CountingStore(FakeStore):
+    """FakeStore with lookup counters and a stitch that enriches ``em``."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.load_event_calls = 0
+        self.load_destination_calls = 0
+        self.stitch_calls = 0
+        self.suppressed = []
+
+    def load_event(self, row_id):
+        self.load_event_calls += 1
+        # Fresh copy per load, like the real store parsing payload_json.
+        return copy.deepcopy(super().load_event(row_id))
+
+    def load_destination(self, destination_id):
+        self.load_destination_calls += 1
+        return copy.deepcopy(super().load_destination(destination_id))
+
+    def stitch_visitor_profile(self, tenant_id, event):
+        self.stitch_calls += 1
+        event["payload"].setdefault("user_data", {})["em"] = "stitched-hash"
+
+    def mark_suppressed(self, delivery_id, reason):
+        self.suppressed.append((delivery_id, reason))
+
+
+def capturing_adapter(seen, mutate=False):
+    class CapturingAdapter:
+        def __init__(self, config=None):
+            self.config = config
+            seen.append(("config", dict(config or {})))
+            if mutate and config is not None:
+                config["mutated"] = True
+
+        def deliver(self, event):
+            seen.append(("em", event["payload"]["user_data"].get("em")))
+            if mutate:
+                event["payload"]["user_data"]["em"] = "adapter-mutated"
+            return 200, "ok", "success"
+
+    return lambda type_name: CapturingAdapter
+
+
+class PerRunMemoTests(unittest.TestCase):
+    """Repeated lookups memoise within one run_once, never across runs."""
+
+    def _store(self, due):
+        events = {1: dict(EVENT, payload={"user_data": {"client_id": "pt-1"}}),
+                  2: dict(EVENT, row_id=2,
+                          payload={"user_data": {"client_id": "pt-1"}})}
+        destinations = {1: dict(DESTINATION), 2: dict(DESTINATION, id=2)}
+        return CountingStore(due, events=events, destinations=destinations)
+
+    def test_lookups_memoised_within_run_only(self):
+        due = [due_row(1, event_row_id=1, destination_id=1),
+               due_row(2, event_row_id=1, destination_id=2),
+               due_row(3, event_row_id=2, destination_id=1),
+               due_row(4, event_row_id=2, destination_id=2)]
+        store = self._store(due)
+        seen = []
+        forwarder = Forwarder(store, adapter_getter=capturing_adapter(seen))
+        summary = forwarder.run_once()
+        self.assertEqual(summary["delivered"], 4)
+        self.assertEqual(store.load_event_calls, 2)        # not 4
+        self.assertEqual(store.load_destination_calls, 2)  # not 4
+        self.assertEqual(store.stitch_calls, 2)            # once per event
+        # Replayed stitch still enriches the second destination's copy.
+        self.assertEqual([v for k, v in seen if k == "em"],
+                         ["stitched-hash"] * 4)
+
+        # Same Forwarder, next run (cron drain reuses the instance):
+        # memo tables are rebuilt, so lookups happen again.
+        store.due = [due_row(5, event_row_id=1, destination_id=1)]
+        forwarder.run_once()
+        self.assertEqual(store.load_event_calls, 3)
+        self.assertEqual(store.load_destination_calls, 3)
+        self.assertEqual(store.stitch_calls, 3)
+
+    def test_adapter_mutation_does_not_leak_to_next_destination(self):
+        due = [due_row(1, event_row_id=1, destination_id=1),
+               due_row(2, event_row_id=1, destination_id=1)]
+        store = self._store(due)
+        seen = []
+        Forwarder(store,
+                  adapter_getter=capturing_adapter(seen, mutate=True)).run_once()
+        self.assertEqual([v for k, v in seen if k == "em"],
+                         ["stitched-hash", "stitched-hash"])
+        self.assertEqual([v for k, v in seen if k == "config"], [{}, {}])
+
+    def test_filtered_first_destination_still_stitches_for_second(self):
+        store = self._store([due_row(1, event_row_id=1, destination_id=1),
+                             due_row(2, event_row_id=1, destination_id=2)])
+        store.destinations[1] = dict(
+            DESTINATION, config={"event_filter": "!purchase"})
+        seen = []
+        summary = Forwarder(store,
+                            adapter_getter=capturing_adapter(seen)).run_once()
+        self.assertEqual(summary["suppressed"], 1)
+        self.assertEqual(summary["delivered"], 1)
+        self.assertEqual(store.stitch_calls, 1)
+        self.assertEqual([v for k, v in seen if k == "em"], ["stitched-hash"])
+
+    def test_missing_event_lookup_memoised(self):
+        store = self._store([due_row(1, event_row_id=999),
+                             due_row(2, event_row_id=999)])
+        summary = make_forwarder(store).run_once()
+        self.assertEqual(summary["dead"], 2)
+        self.assertEqual(store.load_event_calls, 1)
+
+
+class _StitchCursor:
+    def __init__(self, conn):
+        self.conn = conn
+        self.rowcount = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def execute(self, sql, params=None):
+        self.conn.queries.append(sql)
+
+    def fetchone(self):
+        return self.conn.profile_row
+
+
+class _StitchConnection:
+    def __init__(self, profile_row):
+        self.profile_row = profile_row
+        self.queries = []
+        self.commits = 0
+
+    def cursor(self):
+        return _StitchCursor(self)
+
+    def commit(self):
+        self.commits += 1
+
+    def rollback(self):
+        pass
+
+
+class StitchSkipWriteTests(unittest.TestCase):
+    """No-change stitch is SELECT-only; a change or new profile writes."""
+
+    def _stitch(self, profile_row, user_data):
+        conn = _StitchConnection(profile_row)
+        event = {"payload": {"user_data": dict(user_data)}}
+        MySQLStore(conn).stitch_visitor_profile(1, event)
+        return conn, event
+
+    def test_unchanged_profile_skips_insert_and_commit(self):
+        # Event lacks em; profile supplies it, so merged == stored.
+        conn, event = self._stitch(
+            ("hash-em", None, None, "bd", None, "dhaka", None),
+            {"client_id": "pt-1", "country": "bd", "ct": "dhaka"})
+        self.assertEqual(event["payload"]["user_data"]["em"], "hash-em")
+        self.assertEqual(len(conn.queries), 1)
+        self.assertIn("SELECT", conn.queries[0])
+        self.assertEqual(conn.commits, 0)
+
+    def test_changed_profile_still_upserts_and_commits(self):
+        conn, _ = self._stitch(
+            ("old-hash", None, None, "bd", None, "dhaka", None),
+            {"client_id": "pt-1", "em": "new-hash",
+             "country": "bd", "ct": "dhaka"})
+        self.assertEqual(len(conn.queries), 2)
+        self.assertIn("INSERT INTO visitor_profiles", conn.queries[1])
+        self.assertEqual(conn.commits, 1)
+
+    def test_new_profile_still_inserts_even_when_fields_empty(self):
+        conn, _ = self._stitch(None, {"client_id": "pt-1"})
+        self.assertEqual(len(conn.queries), 2)
+        self.assertIn("INSERT INTO visitor_profiles", conn.queries[1])
+        self.assertEqual(conn.commits, 1)
 
 
 class RedactionTests(unittest.TestCase):

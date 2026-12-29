@@ -311,6 +311,15 @@ class MySQLStore:
                     col: user_data.get(payload_key) or stored.get(col)
                     for payload_key, col in fields
                 }
+                if row is not None and all(
+                        (merged[col] or None) == (row[idx] or None)
+                        for idx, (_, col) in enumerate(fields)):
+                    # Nothing new to persist: skip the upsert and its
+                    # commit. last_seen_at alone is not worth a write per
+                    # delivery; it refreshes on the next real change. A
+                    # missing profile row still inserts below, even when
+                    # every field is empty.
+                    return
                 cursor.execute(
                     "INSERT INTO visitor_profiles "
                     "(tenant_id, pt_id, em_hash, ph_hash, external_id, country, region, city, zip, last_seen_at) "
