@@ -8,13 +8,14 @@
     <form method="post" action="{{ url_for('admin.delivery_flush') }}" class="inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       {% if tenant %}<input type="hidden" name="tenant" value="{{ tenant.id }}">{% endif %}
-      <button class="btn" type="submit">{% if counts.get('pending', 0) > 0 %}Deliver pending now ({{ counts.get('pending', 0) }}){% else %}Deliver queued / pending now{% endif %}</button>
+      <button class="btn" type="submit" {% if counts.get('pending', 0) == 0 %}disabled aria-describedby="flush-hint" title="No pending deliveries to flush"{% endif %}>{% if counts.get('pending', 0) > 0 %}Deliver pending now ({{ counts.get('pending', 0) }}){% else %}Deliver queued / pending now (0){% endif %}</button>
+      {% if counts.get('pending', 0) == 0 %}<span class="sr-only" id="flush-hint">Disabled because no deliveries are pending.</span>{% endif %}
     </form>
     {% if counts.get('dead', 0) > 0 %}
     <form method="post" action="{{ url_for('admin.delivery_requeue_all') }}" class="inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       {% if tenant %}<input type="hidden" name="tenant" value="{{ tenant.id }}">{% endif %}
-      <button class="btn btn-danger" type="submit">Requeue all misses ({{ counts.get('dead', 0) }})</button>
+      <button class="btn btn-ghost" type="submit">Requeue all misses ({{ counts.get('dead', 0) }})</button>
     </form>
     {% endif %}
   </div>
@@ -22,7 +23,7 @@
 
 <div class="tabs">
   {% for option, label in [('all', 'All'), ('pending', 'Pending'), ('delivered', 'Hits (Delivered)'), ('dead', 'Misses (Dead)'), ('suppressed', 'Suppressed')] %}
-  <a class="tab {% if option == selected %}active{% endif %}"
+  <a class="tab {% if option == selected %}active{% endif %}"{% if option == selected %} aria-current="page"{% endif %}
      href="{{ url_for('admin.deliveries', tenant=tenant.id if tenant else None, status=None if option == 'all' else option) }}">
     {{ label }}
     {% if option != 'all' %} ({{ counts.get(option, 0) }}){% endif %}
@@ -33,11 +34,12 @@
 <div class="panel">
   <div class="table-wrap">
     <table class="table table-cards" id="delivery-table">
-      <thead><tr><th>Id</th><th>Event</th><th>Destination</th><th>Status</th><th>Attempts</th>
-                 <th>Next attempt</th><th>Code</th><th>Error</th><th></th></tr></thead>
+      <thead><tr>{% if show_tenant_col %}<th scope="col">Tenant</th>{% endif %}<th scope="col">Id</th><th scope="col">Event</th><th scope="col">Destination</th><th scope="col">Status</th><th scope="col">Attempts</th>
+                 <th scope="col">Next attempt</th><th scope="col">Code</th><th scope="col">Error</th><th scope="col">Actions</th></tr></thead>
       <tbody>
         {% for d in deliveries %}
         <tr>
+          {% if show_tenant_col %}<td data-label="Tenant">{{ d.tenant_label }}</td>{% endif %}
           <td data-label="Id">{{ d.id }}</td>
           <td data-label="Event">
             {% if d.event_row_id %}
@@ -61,16 +63,23 @@
                   hx-post="{{ url_for('admin.delivery_requeue', delivery_id=d.id) }}"
                   hx-target="closest tr" hx-swap="outerHTML">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              {% if tenant %}<input type="hidden" name="tenant" value="{{ tenant.id }}">{% endif %}
               <button class="btn btn-ghost btn-sm" type="submit">Requeue</button>
             </form>
             {% endif %}
           </td>
         </tr>
         {% else %}
-        <tr><td colspan="9" class="empty">No deliveries in this view.</td></tr>
+        <tr><td colspan="{{ 10 if show_tenant_col else 9 }}" class="empty">No deliveries in this view.
+          <a href="{{ url_for('admin.events', tenant=tenant.id if tenant else None) }}">Check recent events</a>
+          or <a href="{{ url_for('admin.destinations', tenant=tenant.id if tenant else None) }}">configure a destination</a>.
+        </td></tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
+  {% if truncated %}
+  <p class="hint" style="margin-top:.75rem">Showing the latest {{ deliveries|length }} of {{ view_total }} deliveries in this view. Older deliveries are not shown; filter by status to narrow the list.</p>
+  {% endif %}
 </div>
 {% endblock %}

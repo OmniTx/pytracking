@@ -16,11 +16,12 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
     <label for="landing-mode">Root URL Behavior</label>
-    <select name="mode" id="landing-mode" onchange="toggleLandingMode()">
+    <select name="mode" id="landing-mode" onchange="toggleLandingMode()" aria-describedby="landing-mode-hint">
       <option value="page" {% if cfg.mode == 'page' %}selected{% endif %}>Built-in clean landing page (editable below)</option>
       <option value="redirect" {% if cfg.mode == 'redirect' %}selected{% endif %}>Redirect visitors (302) to storefront / website</option>
       <option value="custom_html" {% if cfg.mode == 'custom_html' %}selected{% endif %}>Custom HTML document</option>
     </select>
+    <p class="hint" id="landing-mode-hint" style="margin:.25rem 0 0">Only the fields for the chosen mode are shown below.</p>
 
     <div id="mode-page" style="{% if cfg.mode != 'page' %}display:none{% endif %}">
       <div class="grid-2" style="margin-top:.25rem">
@@ -84,7 +85,8 @@
 
     <div style="display:flex;gap:.6rem;flex-wrap:wrap;margin-top:1rem">
       <button class="btn" type="submit" style="margin-top:0">Save landing page</button>
-      <button class="btn btn-ghost" type="submit" name="action" value="reset" style="margin-top:0">Reset to default</button>
+      <button class="btn btn-ghost" type="submit" name="action" value="reset" style="margin-top:0"
+              onclick="return confirm('Reset the landing page to the default? Your custom title, headline, description, redirect and custom HTML will be discarded.');">Reset to default</button>
     </div>
   </form>
 </div>

@@ -4,7 +4,7 @@
 {% block body %}
 <div class="page-head">
   <h1>Events</h1>
-  <span class="pill">{{ total }} total</span>
+  <span class="pill">{{ total }} {{ 'matching' if selected_name or query else 'total' }}</span>
 </div>
 
 <div class="panel">
@@ -13,7 +13,7 @@
     <input type="hidden" name="tenant" value="{{ tenant.id }}">
     {% endif %}
     <label for="name">Event</label>
-    <select id="name" name="name" onchange="this.form.submit()">
+    <select id="name" name="name">
       <option value="">All events</option>
       {% for item in names %}
       <option value="{{ item.name }}" {% if item.name == selected_name %}selected{% endif %}>
@@ -21,7 +21,11 @@
       </option>
       {% endfor %}
     </select>
-    <input type="search" name="q" value="{{ query }}" placeholder="Search event_id or origin...">
+    <label for="event-search">Search</label>
+    <input id="event-search" type="search" name="q" value="{{ query }}"
+           placeholder="Search event_id or origin..." autocomplete="off"
+           aria-describedby="event-search-hint">
+    <span class="sr-only" id="event-search-hint">Matches event id or origin. Press Filter to apply.</span>
     <button class="btn btn-ghost" type="submit">Filter</button>
     {% if selected_name or query %}
     <a class="btn btn-ghost" href="{{ url_for('admin.events', tenant=tenant.id if tenant else None) }}">Reset</a>
@@ -31,13 +35,14 @@
   <div class="table-wrap">
     <table class="table table-cards">
       <thead>
-        <tr><th>When</th><th>Name</th><th>Event id</th><th>Origin / Source</th>
-            <th>Email hash</th><th>_pt_id</th><th>Hits / Misses</th><th>Consent</th></tr>
+        <tr>{% if show_tenant_col %}<th scope="col">Tenant</th>{% endif %}<th scope="col">When</th><th scope="col">Name</th><th scope="col">Event id</th><th scope="col">Origin / Source</th>
+            <th scope="col">Email hash</th><th scope="col">_pt_id</th><th scope="col">Hits / Misses</th><th scope="col">Consent</th></tr>
       </thead>
       <tbody>
         {% for event in events %}
         {% set ds = event.delivery_summary or {} %}
         <tr>
+          {% if show_tenant_col %}<td data-label="Tenant">{{ event.tenant_label }}</td>{% endif %}
           <td data-label="When" class="muted">{{ event.received_at | localtime }}</td>
           <td data-label="Name"><span class="pill">{{ event.name }}</span></td>
           <td data-label="Event id"><a href="{{ url_for('admin.event_detail', event_id=event.id, tenant=tenant.id if tenant else None) }}"><code>{{ event.event_id }}</code></a></td>
@@ -57,7 +62,15 @@
           <td data-label="Consent">{{ event.consent if event.consent is not none else '—' }}</td>
         </tr>
         {% else %}
-        <tr><td colspan="8" class="empty">No events match.</td></tr>
+        <tr><td colspan="{{ 9 if show_tenant_col else 8 }}" class="empty">
+          {% if selected_name or query %}No events match these filters.
+            <a href="{{ url_for('admin.events', tenant=tenant.id if tenant else 'all') }}">Reset filters</a>
+          {% else %}No events captured yet. Check
+            <a href="{{ url_for('admin.settings', tenant=tenant.id if tenant else None) }}">Sources &amp; SDK</a>
+            for keys and allowed origins, then send a test event from the
+            <a href="{{ url_for('admin.debug', tenant=tenant.id if tenant else None) }}">Debugger</a>.
+          {% endif %}
+        </td></tr>
         {% endfor %}
       </tbody>
     </table>

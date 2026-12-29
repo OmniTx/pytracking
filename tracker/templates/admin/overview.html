@@ -12,10 +12,10 @@
 
 {% if super_admin %}
 <div class="tabs">
-  <a class="tab {% if not tenant %}active{% endif %}"
-     href="{{ url_for('admin.overview') }}">All tenants</a>
+  <a class="tab {% if not tenant %}active{% endif %}"{% if not tenant %} aria-current="page"{% endif %}
+     href="{{ url_for('admin.overview', tenant='all') }}">All tenants</a>
   {% for t in tenants %}
-  <a class="tab {% if tenant and tenant.id == t.id %}active{% endif %}"
+  <a class="tab {% if tenant and tenant.id == t.id %}active{% endif %}"{% if tenant and tenant.id == t.id %} aria-current="page"{% endif %}
      href="{{ url_for('admin.overview', tenant=t.id) }}">{{ t.name }}</a>
   {% endfor %}
 </div>
@@ -26,9 +26,9 @@
     <div class="metric-value">{{ stats.events }}</div>
     <div class="metric-label">Events stored</div>
   </div>
-  <div class="metric metric-ok">
-    <div class="metric-value">{{ stats.success_rate }}%</div>
-    <div class="metric-label">Delivery hit rate</div>
+  <div class="metric {% if stats.success_rate is not none %}metric-ok{% endif %}">
+    <div class="metric-value">{% if stats.success_rate is not none %}{{ stats.success_rate }}%{% else %}—{% endif %}</div>
+    <div class="metric-label">Delivery hit rate{% if stats.success_rate is none %} (no deliveries yet){% endif %}</div>
   </div>
   <div class="metric">
     <div class="metric-value">{{ stats.deliveries.get('pending', 0) }}</div>
@@ -49,6 +49,13 @@
     <h2>Event Match Quality</h2>
     <span class="muted">Last {{ emq.total }} event{{ '' if emq.total == 1 else 's' }}</span>
   </div>
+  {% if not emq.total %}
+  <p class="empty">No events yet, so match quality cannot be calculated.
+    Add a key and allowed origin under
+    <a href="{{ url_for('admin.settings', tenant=tenant.id if tenant else None) }}">Sources &amp; SDK</a>,
+    then send a test event from the
+    <a href="{{ url_for('admin.debug', tenant=tenant.id if tenant else None) }}">Debugger</a>.</p>
+  {% else %}
   <div class="emq-grid">
     {% for key, label in [('em', 'Email (em)'), ('ph', 'Phone (ph)'), ('ua', 'User Agent'), ('fbp_fbc', 'fbp / fbc / click id'), ('client_id', '_pt_id cookie'), ('geo', 'Geo (country / city)')] %}
     {% set pct = emq.pct.get(key, 0) %}
@@ -63,6 +70,7 @@
     </div>
     {% endfor %}
   </div>
+  {% endif %}
 </div>
 
 <div class="grid-2">
@@ -74,7 +82,7 @@
     <div class="table-wrap">
       <table class="table table-cards">
         <thead>
-          <tr><th>Tenant</th><th>Slug</th><th>Status</th><th>Events</th><th>Destinations</th></tr>
+          <tr><th scope="col">Tenant</th><th scope="col">Slug</th><th scope="col">Status</th><th scope="col">Events</th><th scope="col">Destinations</th></tr>
         </thead>
         <tbody>
           {% for t in tenants %}
@@ -86,7 +94,7 @@
             <td data-label="Destinations">{{ t.destination_count }}</td>
           </tr>
           {% else %}
-          <tr><td colspan="5" class="empty">No tenants yet.</td></tr>
+          <tr><td colspan="5" class="empty">No tenants yet.{% if super_admin %} <a href="{{ url_for('admin.tenants') }}#create-tenant">Create the first tenant</a> to get its key pair.{% endif %}</td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -101,7 +109,7 @@
     {% if recent %}
     <div class="table-wrap">
       <table class="table table-cards">
-        <thead><tr><th>When</th><th>Name</th><th>Event id</th><th>Origin</th></tr></thead>
+        <thead><tr><th scope="col">When</th><th scope="col">Name</th><th scope="col">Event id</th><th scope="col">Origin</th></tr></thead>
         <tbody>
           {% for event in recent %}
           <tr>
@@ -115,7 +123,10 @@
       </table>
     </div>
     {% else %}
-    <p class="empty">No events captured yet.</p>
+    <p class="empty">No events captured yet.
+      <a href="{{ url_for('admin.settings', tenant=tenant.id if tenant else None) }}">Check keys and allowed origins</a>
+      or send a test event from the
+      <a href="{{ url_for('admin.debug', tenant=tenant.id if tenant else None) }}">Debugger</a>.</p>
     {% endif %}
   </div>
 </div>

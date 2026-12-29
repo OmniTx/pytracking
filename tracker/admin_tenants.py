@@ -137,7 +137,9 @@ class TenantStore:
 
     # -- events -----------------------------------------------------------
 
-    def count_events(self, tenant_id=None, since=None):
+    def count_events(self, tenant_id=None, since=None, name=None, query=None):
+        """Count events, honouring the same name/search filters as the list
+        screen so its total and pager describe the filtered result."""
         sql = "SELECT COUNT(*) FROM events"
         clauses, args = [], []
         if tenant_id is not None:
@@ -146,6 +148,13 @@ class TenantStore:
         if since is not None:
             clauses.append("received_at >= %s")
             args.append(since)
+        if name:
+            clauses.append("name = %s")
+            args.append(name)
+        if query:
+            like = "%{0}%".format(query)
+            clauses.append("(event_id LIKE %s OR source_origin LIKE %s)")
+            args.extend([like, like])
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
         with self.connection.cursor() as cursor:

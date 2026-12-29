@@ -9,9 +9,9 @@
 
 {% if super_admin %}
 <div class="tabs">
-  <a class="tab {% if not tenant %}active{% endif %}" href="{{ url_for('admin.users') }}">Super admins</a>
+  <a class="tab {% if not tenant %}active{% endif %}"{% if not tenant %} aria-current="page"{% endif %} href="{{ url_for('admin.users', tenant='all') }}">Super admins</a>
   {% for t in tenants %}
-  <a class="tab {% if tenant and tenant.id == t.id %}active{% endif %}" href="{{ url_for('admin.users', tenant=t.id) }}">{{ t.name }}</a>
+  <a class="tab {% if tenant and tenant.id == t.id %}active{% endif %}"{% if tenant and tenant.id == t.id %} aria-current="page"{% endif %} href="{{ url_for('admin.users', tenant=t.id) }}">{{ t.name }}</a>
   {% endfor %}
 </div>
 {% endif %}
@@ -23,7 +23,7 @@ Tenant admins can change data; viewers are read-only. Deactivating a user blocks
   <div class="table-wrap">
     <table class="table table-cards">
       <thead>
-        <tr><th>User</th><th>Username</th><th>Role</th><th>Status</th><th>Manage</th></tr>
+        <tr><th scope="col">User</th><th scope="col">Username</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Manage</th></tr>
       </thead>
       <tbody>
         {% for u in users %}
@@ -69,13 +69,15 @@ Tenant admins can change data; viewers are read-only. Deactivating a user blocks
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     {% if tenant %}<input type="hidden" name="tenant" value="{{ tenant.id }}">{% endif %}
     <label for="user-name">Name <span class="muted">(optional)</span></label>
-    <input id="user-name" name="name" maxlength="120" placeholder="Full name">
+    <input id="user-name" name="name" maxlength="120" placeholder="Full name" autocomplete="off">
     <label for="user-email">Email</label>
-    <input id="user-email" name="email" type="email" required placeholder="person@example.com">
-    <p class="hint">Used to sign in; must be unique across all tenants.</p>
+    <input id="user-email" name="email" type="email" required placeholder="person@example.com"
+           autocomplete="off" aria-describedby="user-email-hint">
+    <p class="hint" id="user-email-hint">Used to sign in; must be unique across all tenants.</p>
     <label for="user-username">Username <span class="muted">(optional)</span></label>
-    <input id="user-username" name="username" maxlength="64" placeholder="optional login username">
-    <p class="hint">2–64 characters (letters, digits, ., _, -). They can sign in with email or username.</p>
+    <input id="user-username" name="username" maxlength="64" placeholder="optional login username"
+           autocomplete="off" aria-describedby="user-username-hint">
+    <p class="hint" id="user-username-hint">2–64 characters (letters, digits, ., _, -). They can sign in with email or username.</p>
     <label for="user-role">Role</label>
     <select id="user-role" name="role">
       <option value="tenant_admin">tenant_admin — can change this tenant's data</option>
@@ -84,8 +86,8 @@ Tenant admins can change data; viewers are read-only. Deactivating a user blocks
     </select>
     {% if super_admin and not tenant %}<p class="hint">No tenant is picked, so only a super_admin can be created here. Pick a tenant tab to add tenant admins or viewers.</p>{% endif %}
     <label for="user-password">Password</label>
-    <input id="user-password" name="password" type="password" autocomplete="new-password" required minlength="8">
-    <p class="hint">At least 8 characters. Share it securely; it is never shown again.</p>
+    <input id="user-password" name="password" type="password" autocomplete="new-password" required minlength="8" aria-describedby="user-password-hint">
+    <p class="hint" id="user-password-hint">At least 8 characters. Share it securely; it is never shown again.</p>
     <label for="user-password-confirm">Confirm password</label>
     <input id="user-password-confirm" name="password_confirm" type="password" autocomplete="new-password" required minlength="8">
     <button class="btn" type="submit">Create user</button>

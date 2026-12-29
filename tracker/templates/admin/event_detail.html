@@ -1,6 +1,6 @@
 {% extends "admin/base.html" %}
 {# SPDX-License-Identifier: Apache-2.0 #}
-{% block title %}Event · pytracking{% endblock %}
+{% block title %}{{ event.name }} event · pytracking{% endblock %}
 {% block body %}
 <p><a href="{{ url_for('admin.events', tenant=tenant.id if tenant else None) }}">&larr; Back to Events</a></p>
 <div class="page-head">
@@ -60,14 +60,16 @@
       {% endif %}
       {% if item.mapped_payload %}
       <details style="margin-top:.55rem">
-        <summary style="cursor:pointer;font-size:12.5px;color:var(--accent)">View data mapped for {{ d.destination_type or d.destination_id }}</summary>
+        <summary style="cursor:pointer;font-size:12.5px;color:var(--accent-text)">View data mapped for {{ d.destination_type or d.destination_id }}</summary>
         <pre class="payload" style="margin-top:.5rem">{{ item.mapped_payload }}</pre>
       </details>
       {% endif %}
     </div>
     {% endfor %}
   {% else %}
-    <p class="empty">No deliveries recorded for this event yet (will be created on next forwarder run).</p>
+    <p class="empty">No deliveries recorded for this event yet (will be created on next forwarder run).
+      <a href="{{ url_for('admin.deliveries', tenant=tenant.id if tenant else None) }}">Open Deliveries</a>
+      to flush the queue now.</p>
   {% endif %}
 </div>
 
@@ -77,7 +79,7 @@
     <span class="muted">Hashes truncated; write keys removed</span>
   </div>
   <div class="code-block">
-    <button class="copy-btn" type="button" data-copy-target="event-json">Copy</button>
+    <button class="copy-btn" type="button" data-copy-target="event-json" aria-label="Copy ingested payload JSON">Copy</button>
     <pre class="payload" id="event-json">{{ payload }}</pre>
   </div>
 </div>

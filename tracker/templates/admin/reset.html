@@ -5,7 +5,7 @@
 <div class="panel narrow">
   <h1 style="margin-bottom:.75rem">Reset password</h1>
   <p class="hint">Enter your account email and your <code>PYTRACKING_SECRET_KEY</code> (from cPanel Environment variables or <code>.env</code>). This also clears any sign-in lockouts.</p>
-  {% if error %}<div class="notice notice-error">{{ error }}</div>{% endif %}
+  {% if error %}<div class="notice notice-error" role="alert"><strong>Error:</strong> {{ error }}</div>{% endif %}
   <form method="post" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf }}">
     <label for="email">Account email</label>

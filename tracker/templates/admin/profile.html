@@ -16,14 +16,15 @@
       {% if tenant %}<input type="hidden" name="tenant" value="{{ tenant.id }}">{% endif %}
 
       <label for="name">Name</label>
-      <input id="name" name="name" value="{{ user.name or '' }}" placeholder="Your name">
+      <input id="name" name="name" value="{{ user.name or '' }}" placeholder="Your name" autocomplete="name">
 
       <label for="username">Username</label>
-      <input id="username" name="username" value="{{ user.username or '' }}" placeholder="optional login username">
-      <p class="hint">Optional. You can sign in with either your email or username.</p>
+      <input id="username" name="username" value="{{ user.username or '' }}" placeholder="optional login username"
+             autocomplete="username" aria-describedby="profile-username-hint">
+      <p class="hint" id="profile-username-hint">Optional. You can sign in with either your email or username.</p>
 
       <label for="email">Email</label>
-      <input id="email" name="email" type="email" value="{{ user.email }}" required>
+      <input id="email" name="email" type="email" value="{{ user.email }}" required autocomplete="email">
 
       <button class="btn" type="submit">Save profile</button>
     </form>
@@ -40,8 +41,8 @@
       <input id="current_password" name="current_password" type="password" autocomplete="current-password" required>
 
       <label for="new_password">New password</label>
-      <input id="new_password" name="password" type="password" autocomplete="new-password" required>
-      <p class="hint">At least 8 characters.</p>
+      <input id="new_password" name="password" type="password" autocomplete="new-password" required aria-describedby="profile-password-hint">
+      <p class="hint" id="profile-password-hint">At least 8 characters.</p>
 
       <label for="confirm_password">Confirm new password</label>
       <input id="confirm_password" name="password_confirm" type="password" autocomplete="new-password" required>

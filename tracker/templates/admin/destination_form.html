@@ -1,13 +1,13 @@
 {% extends "admin/base.html" %}
 {# SPDX-License-Identifier: Apache-2.0 #}
-{% block title %}Configure destination · pytracking{% endblock %}
+{% block title %}{{ dest.name }} ({{ dest.type }}) destination · pytracking{% endblock %}
 {% block body %}
 <p><a href="{{ url_for('admin.destinations', tenant=tenant.id if tenant else None) }}">&larr; Back to Destinations</a></p>
 <div class="page-head">
-  <h1>{{ dest.type }} · {{ dest.name }}</h1>
+  <h1>{{ dest_labels.get(dest.type, dest.type) }} · {{ dest.name }}</h1>
 </div>
 
-{% if error %}<div class="notice notice-error">{{ error }}</div>{% endif %}
+{% if error %}<div class="notice notice-error" role="alert"><strong>Error:</strong> {{ error }}</div>{% endif %}
 <div class="panel" style="max-width:42rem">
   <form method="post" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -15,7 +15,7 @@
     <input type="hidden" name="type" value="{{ dest.type }}">
 
     <label for="name">Label</label>
-    <input id="name" name="name" value="{{ dest.name }}" required>
+    <input id="name" name="name" value="{{ dest.name }}" required autocomplete="off">
 
     {% if dest.type == 'server_template' %}
     <div class="hint" style="margin-bottom:.25rem">
@@ -27,19 +27,28 @@
     {% endif %}
 
     {% for field, label, hint in fields %}
-    <label for="{{ field }}">{{ label }}{% if hint %} <span class="muted">({{ hint }})</span>{% endif %}</label>
+    <label for="{{ field }}">{{ label }}{% if hint %} <span class="muted" id="{{ field }}-hint">({{ hint }})</span>{% endif %}</label>
     {% if field in ('payload_template', 'headers_json') %}
     <textarea id="{{ field }}" name="{{ field }}" rows="{{ 9 if field == 'payload_template' else 4 }}"
-              style="width:100%;font-family:monospace;font-size:.82rem">{{ dest.shown.get(field, '') }}</textarea>
+              {% if hint %}aria-describedby="{{ field }}-hint"{% endif %} spellcheck="false"
+              style="width:100%;font-family:var(--mono);font-size:.82rem">{{ dest.shown.get(field, '') }}</textarea>
     {% elif dest.type == 'server_template' and field == 'method' %}
-    <select id="{{ field }}" name="{{ field }}">
+    <select id="{{ field }}" name="{{ field }}"{% if hint %} aria-describedby="{{ field }}-hint"{% endif %}>
       {% for m in ('POST', 'PUT', 'PATCH') %}
       <option value="{{ m }}" {% if dest.shown.get('method', 'POST') == m %}selected{% endif %}>{{ m }}</option>
       {% endfor %}
     </select>
+    {% elif field == 'debug_mode' %}
+    <select id="{{ field }}" name="{{ field }}"{% if hint %} aria-describedby="{{ field }}-hint"{% endif %}>
+      <option value="" {% if (dest.shown.get('debug_mode') or '')|string|lower not in ('1', 'true', 'yes', 'on') %}selected{% endif %}>Off (normal reporting)</option>
+      <option value="1" {% if (dest.shown.get('debug_mode') or '')|string|lower in ('1', 'true', 'yes', 'on') %}selected{% endif %}>On (GA4 DebugView)</option>
+    </select>
     {% else %}
     <input id="{{ field }}" name="{{ field }}"
            value="{{ dest.shown.get(field, '') }}"
+           {% if field == 'endpoint_url' %}type="url" inputmode="url"{% endif %}
+           autocomplete="off" spellcheck="false"
+           {% if hint %}aria-describedby="{{ field }}-hint"{% endif %}
            {% if field == 'test_event_code' %}placeholder="TEST12345"{% endif %}>
     {% endif %}
     {% endfor %}
@@ -99,6 +108,14 @@
     if (!btn) return;
     var preset = PRESETS[btn.getAttribute("data-tpl-preset")];
     if (!preset) return;
+    var dirty = ["headers_json", "payload_template"].some(function (k) {
+      var el = document.getElementById(k);
+      return el && el.value.trim() && el.value !== preset[k];
+    });
+    if (dirty && !confirm("Replace the current headers and payload template with the " +
+        btn.textContent.trim() + " preset? Your unsaved edits to those fields will be overwritten.")) {
+      return;
+    }
     Object.keys(preset).forEach(function (k) {
       var el = document.getElementById(k);
       if (el) el.value = preset[k];

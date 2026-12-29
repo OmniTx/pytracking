@@ -1,0 +1,35 @@
+{% extends "admin/base.html" %}
+{# SPDX-License-Identifier: Apache-2.0 #}
+{% block title %}Sources &amp; SDK · pytracking{% endblock %}
+{% block body %}
+<div class="page-head">
+  <h1>Sources &amp; SDK</h1>
+</div>
+
+<div class="panel" style="max-width:44rem">
+  <h2>Pick a tenant</h2>
+  <p class="hint">Keys, allowed origins and SDK snippets belong to one tenant,
+  so there is no All tenants view here. Choose the tenant to configure:</p>
+  {% if tenants %}
+  <div class="table-wrap">
+    <table class="table table-cards">
+      <thead><tr><th scope="col">Tenant</th><th scope="col">Slug</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+      <tbody>
+        {% for t in tenants %}
+        <tr>
+          <td data-label="Tenant">{{ t.name }}</td>
+          <td data-label="Slug"><code>{{ t.slug }}</code></td>
+          <td data-label="Status"><span class="pill pill-{{ 'active' if t.status == 'active' else 'disabled' }}">{{ t.status }}</span></td>
+          <td class="actions"><a class="btn btn-ghost btn-sm" href="{{ url_for('admin.settings', tenant=t.id) }}">Configure {{ t.slug }}</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">No tenants yet.
+    {% if super_admin %}<a href="{{ url_for('admin.tenants') }}#create-tenant">Create the first tenant</a> to get its key pair.{% endif %}
+  </p>
+  {% endif %}
+</div>
+{% endblock %}
