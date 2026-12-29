@@ -131,7 +131,8 @@ cPanel -> **Cron Jobs**, add:
   ```
 
 Replace `<user>` and `<ver>` with the paths shown by `install_deps.py` or
-`diagnose.py`.
+`diagnose.py`. Each script trims its own log at startup once it passes
+5 MB, keeping the last 256 KB, so the cron logs stay bounded.
 
 ## Upgrading
 
