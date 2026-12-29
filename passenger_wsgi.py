@@ -363,6 +363,42 @@ def _find_tenant_by_write_key(conn, write_key):
     return row[0], bool(row[1]), kind, row[3]
 
 
+def _find_tenant_for_receiver(conn, write_key, origin):
+    """Resolve *write_key* and check *origin* in a single query.
+
+    Returns ``(tenant_id, active, kind, server_secret, origin_allowed)`` and
+    raises :class:`UnknownWriteKey` exactly like
+    :func:`_find_tenant_by_write_key`. Folding the allowlist check in saves
+    the receiver's second round trip on every browser event.
+
+    ``EXISTS`` is load-bearing: it tests the origin against *every* row the
+    tenant allowlisted. A plain ``LEFT JOIN tenant_origins`` with
+    ``fetchone()`` would only see whichever origin row came back first and
+    would reject a valid origin that was not that row.
+
+    ``BINARY`` is load-bearing too. ``tenant_origins`` uses a
+    case-insensitive collation, so a plain ``origin = %s`` would accept case
+    variants (and trailing-space variants) that the old Python-side
+    ``origin in allowed`` check rejected. The binary comparison keeps the
+    match byte-exact. A missing Origin (``None``) never matches, and a
+    tenant with no configured origins matches nothing: fail closed, as
+    before. Server keys ignore the flag and authenticate by signature.
+    """
+    with conn.cursor() as cursor:
+        cursor.execute(
+            "SELECT k.tenant_id, k.active, k.kind, k.server_secret, "
+            "EXISTS (SELECT 1 FROM tenant_origins o "
+            "WHERE o.tenant_id = k.tenant_id AND o.origin = BINARY %s) "
+            "FROM tenant_keys k WHERE k.write_key = %s LIMIT 1",
+            (origin, write_key),
+        )
+        row = cursor.fetchone()
+    if row is None:
+        raise UnknownWriteKey(write_key)
+    kind = row[2] or "browser"
+    return row[0], bool(row[1]), kind, row[3], bool(row[4])
+
+
 def _server_key_valid(secret, body, signature, timestamp):
     """Verify an HMAC-SHA256 signature from a server-to-server caller.
 
@@ -390,19 +426,6 @@ def _server_key_valid(secret, body, signature, timestamp):
     if not hmac.compare_digest(expected, signature.strip().lower()):
         return False, "signature mismatch"
     return True, "ok"
-
-
-def _get_allowed_origins(conn, tenant_id):
-    """Return a list of allowed origins for *tenant_id*.
-
-    Returns [] when no origins are configured.
-    """
-    with conn.cursor() as cursor:
-        cursor.execute(
-            "SELECT origin FROM tenant_origins WHERE tenant_id = %s",
-            (tenant_id,),
-        )
-        return [row[0] for row in cursor.fetchall()]
 
 
 def _origin_registered(conn, origin):
@@ -536,8 +559,12 @@ def receive_event():
     try:
         connection, pooled = _open_db()
 
-        tenant_id, active, key_kind, server_secret = _find_tenant_by_write_key(
-            connection, wk)
+        # One query resolves the key and, for a browser caller, whether this
+        # Origin is on the tenant's allowlist (see _find_tenant_for_receiver).
+        origin_header = request.headers.get("Origin")
+        (tenant_id, active, key_kind, server_secret,
+         origin_allowed) = _find_tenant_for_receiver(
+            connection, wk, origin_header)
         if not active:
             # Key exists but is inactive → silent reject.
             return _no_content()
@@ -546,7 +573,6 @@ def receive_event():
         # A browser key proves itself with an Origin the tenant allowlisted; a
         # server key has no Origin, so it signs the body instead. Both fail to
         # a silent 204, so a caller cannot tell which check rejected it.
-        origin_header = request.headers.get("Origin")
         raw_body = request.get_data(as_text=True)
 
         if key_kind == "server":
@@ -567,8 +593,7 @@ def receive_event():
         else:
             # Fail closed: the Origin must be in the tenant's allow-list. No
             # configured origins means nothing can match → silent reject.
-            allowed = _get_allowed_origins(connection, tenant_id)
-            if not allowed or origin_header not in allowed:
+            if not origin_allowed:
                 return _no_content()
             # The origin is legitimate for this tenant, so a cross-origin fetch
             # caller may read the response. Only granted from here on.

@@ -4,9 +4,12 @@
 All tests use mocked PyMySQL connections; no database or network is touched.
 """
 
+import hashlib
+import hmac
 import json
 import os
 import sys
+import time
 import unittest
 from unittest.mock import patch
 
@@ -43,6 +46,7 @@ class _Conn:
         self.key_row = None              # (tenant_id, active, kind, secret)
         self.origins = []                # origin strings for SELECT ... tenant_origins
         self.events = []                 # [(query, args)] for tracking inserts
+        self.queries = []                # every executed query, for counting
         self.open = True
 
     def cursor(self):
@@ -66,6 +70,7 @@ class _Cursor:
     def execute(self, query, args=None):
         self._last = query
         self._args = args
+        self.conn.queries.append(query)
         if "INSERT INTO events" in query:
             self.conn.events.append((query, args))
             return 1
@@ -74,7 +79,10 @@ class _Cursor:
 
     def fetchone(self):
         # _origin_registered(): does any tenant allow this exact origin?
-        if "SELECT 1 FROM tenant_origins" in self._last:
+        # (The combined receiver query also contains that text inside its
+        # EXISTS subquery, so exclude it here.)
+        if "SELECT 1 FROM tenant_origins" in self._last \
+                and "EXISTS" not in self._last:
             origin = self._args[0] if self._args else None
             return (1,) if origin in self.conn.origins else None
         if self.conn.key_row is None:
@@ -84,7 +92,13 @@ class _Cursor:
         # nearly every row. Tests that care about server keys pass all four.
         row = self.conn.key_row
         if len(row) == 2:
-            return (row[0], row[1], "browser", None)
+            row = (row[0], row[1], "browser", None)
+        if "EXISTS" in self._last:
+            # _find_tenant_for_receiver(): args are (origin, write_key) and
+            # the EXISTS flag is an exact match against every allowlisted
+            # origin, mirroring the BINARY comparison in the real query.
+            origin = self._args[0] if self._args else None
+            return row + (1 if origin in self.conn.origins else 0,)
         return row
 
     def fetchall(self):
@@ -281,14 +295,18 @@ class _UniqueCursor:
         return 0
 
     def fetchone(self):
-        if "SELECT 1 FROM tenant_origins" in getattr(self, "_last", ""):
+        if "SELECT 1 FROM tenant_origins" in getattr(self, "_last", "") \
+                and "EXISTS" not in getattr(self, "_last", ""):
             origin = self._args[0] if self._args else None
             return (1,) if origin in self.db.origins else None
         row = self.db.key_row
         if row is None:
             return None
         if len(row) == 2:
-            return (row[0], row[1], "browser", None)
+            row = (row[0], row[1], "browser", None)
+        if "EXISTS" in getattr(self, "_last", ""):
+            origin = self._args[0] if self._args else None
+            return row + (1 if origin in self.db.origins else 0,)
         return row
 
     def fetchall(self):
@@ -733,6 +751,139 @@ class BeaconBodyTests(unittest.TestCase):
             headers={"Origin": self.ORIGIN},
         )
         self.assertEqual(resp.status_code, 413)
+
+
+# ---------------------------------------------------------------------------
+# Combined key + origin auth: one query, exact allowlist semantics
+# ---------------------------------------------------------------------------
+
+class CombinedAuthQueryTests(unittest.TestCase):
+    """The receiver resolves the key and the origin allowlist in one query.
+
+    The trap this guards: a naive LEFT JOIN + fetchone() only sees the first
+    origin row, so a tenant with several allowlisted origins would reject
+    every valid origin except whichever row came back first. EXISTS tests
+    them all.
+    """
+
+    ORIGINS = ["https://first.example.com",
+               "https://second.example.com",
+               "https://third.example.com"]
+
+    def setUp(self):
+        self.client = passenger_wsgi.application.test_client()
+        self.env_patch = patch.dict(os.environ, DB_ENV)
+        self.env_patch.start()
+        self.addCleanup(self.env_patch.stop)
+
+    def _post(self, conn, origin=None, **body_overrides):
+        patcher = patch.object(passenger_wsgi.pymysql, "connect",
+                               return_value=conn)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        payload, hdrs = _valid_body(**body_overrides)
+        if origin is not None:
+            hdrs = {**hdrs, "Origin": origin}
+        return self.client.post("/api/v2/ev", data=payload, headers=hdrs)
+
+    def _auth_queries(self, conn):
+        return [q for q in conn.queries
+                if "tenant_keys" in q or "tenant_origins" in q]
+
+    def _browser_conn(self, origins=None):
+        conn = _Conn()
+        conn.key_row = (1, 1)
+        conn.origins = list(self.ORIGINS if origins is None else origins)
+        return conn
+
+    def test_valid_origin_not_first_row_is_accepted(self):
+        for origin in self.ORIGINS[1:]:
+            with self.subTest(origin=origin):
+                conn = self._browser_conn()
+                resp = self._post(conn, origin=origin)
+                self.assertEqual(resp.status_code, 204)
+                self.assertEqual(len(conn.events), 1)
+                self.assertEqual(
+                    resp.headers.get("Access-Control-Allow-Origin"), origin)
+
+    def test_browser_auth_is_one_query(self):
+        conn = self._browser_conn()
+        self._post(conn, origin=self.ORIGINS[1])
+        self.assertEqual(len(self._auth_queries(conn)), 1)
+
+    def test_bad_origin_is_one_query_and_writes_nothing(self):
+        conn = self._browser_conn()
+        resp = self._post(conn, origin="https://evil.example.com")
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(conn.events, [])
+        self.assertIsNone(resp.headers.get("Access-Control-Allow-Origin"))
+        self.assertEqual(len(self._auth_queries(conn)), 1)
+
+    def test_no_configured_origins_fails_closed(self):
+        conn = self._browser_conn(origins=[])
+        resp = self._post(conn, origin=self.ORIGINS[0])
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(conn.events, [])
+
+    def test_missing_origin_fails_closed(self):
+        conn = self._browser_conn()
+        resp = self._post(conn)  # no Origin header at all
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(conn.events, [])
+        self.assertEqual(resp.headers.getlist("Set-Cookie"), [])
+
+    def test_case_variant_origin_is_rejected(self):
+        # The old Python-side check was byte-exact; the combined query must
+        # stay that way despite the table's case-insensitive collation.
+        conn = self._browser_conn()
+        resp = self._post(conn, origin="https://SECOND.example.com")
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(conn.events, [])
+
+    def test_auth_query_shape_uses_exists_and_binary(self):
+        conn = self._browser_conn()
+        self._post(conn, origin=self.ORIGINS[0])
+        (query,) = self._auth_queries(conn)
+        self.assertIn("EXISTS", query)
+        self.assertIn("tenant_origins", query)
+        self.assertIn("o.tenant_id = k.tenant_id", query)
+        self.assertIn("BINARY", query)
+        self.assertNotIn("JOIN", query.upper())
+
+    def test_unknown_and_inactive_still_silent_204(self):
+        for key_row in (None, (99, False)):
+            with self.subTest(key_row=key_row):
+                conn = self._browser_conn()
+                conn.key_row = key_row
+                resp = self._post(conn, origin=self.ORIGINS[0])
+                self.assertEqual(resp.status_code, 204)
+                self.assertEqual(conn.events, [])
+                self.assertIsNone(
+                    resp.headers.get("Access-Control-Allow-Origin"))
+
+    def test_server_key_unchanged_by_combined_query(self):
+        # No Origin, valid HMAC: still accepted, still one auth query, and
+        # the (false) origin flag must not reject a server caller.
+        secret = "server-secret-authjoin"
+        payload, hdrs = _valid_body(wk="sk_live")
+        ts = str(int(time.time()))
+        sig = hmac.new(secret.encode("utf-8"),
+                       "{0}.{1}".format(ts, payload).encode("utf-8"),
+                       hashlib.sha256).hexdigest()
+        conn = _Conn()
+        conn.key_row = (1, 1, "server", secret)
+        conn.origins = []
+        patcher = patch.object(passenger_wsgi.pymysql, "connect",
+                               return_value=conn)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        resp = self.client.post(
+            "/api/v2/ev", data=payload,
+            headers={**hdrs, "X-PT-Timestamp": ts, "X-PT-Signature": sig})
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(len(conn.events), 1)
+        self.assertEqual(len(self._auth_queries(conn)), 1)
+        self.assertIsNone(resp.headers.get("Access-Control-Allow-Origin"))
 
 
 if __name__ == "__main__":
