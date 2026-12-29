@@ -12,6 +12,11 @@ same event) without exposing the full digest.
 
 HASH_PREFIX = 10
 
+#: Placeholder shown in place of a literal custom-header value. The admin
+#: form treats a submitted placeholder as "keep the stored value", so this
+#: exact string is part of the save contract, not just display text.
+MASKED_HEADER_VALUE = "••••••••"
+
 #: Payload keys whose values are shortened to a prefix.
 HASH_KEYS = ("em", "ph", "fn", "ln", "external_id", "fbp", "fbc", "client_ip_hash")
 
@@ -59,6 +64,57 @@ def mask_ip(value):
     return mask_hash(text)
 
 
+def _mask_header_value(value):
+    """Mask literal parts of one header value, keeping ``{{token}}`` parts.
+
+    ``Bearer {{secret}}`` keeps its template token (it names the stored
+    secret, it is not one) while a pasted literal token never renders.
+    """
+    import re
+
+    text = str(value)
+    parts = re.split(r"(\{\{[^}]*\}\})", text)
+    masked = []
+    for part in parts:
+        if part.startswith("{{") and part.endswith("}}"):
+            masked.append(part)
+        elif part.strip():
+            lead = " " if part[:1].isspace() else ""
+            trail = " " if part[-1:].isspace() else ""
+            masked.append(lead + MASKED_HEADER_VALUE + trail)
+        elif part:
+            masked.append(" ")
+    return "".join(masked) or MASKED_HEADER_VALUE
+
+
+def mask_headers_json(value):
+    """Return *value* (a headers_json string) safe to render.
+
+    Header names stay visible so the shape is recognisable; every literal
+    value is replaced by :data:`MASKED_HEADER_VALUE`. Anything that does not
+    parse as a JSON object collapses to the placeholder alone rather than
+    rendering raw, since it may still carry a literal credential.
+    """
+    import json
+
+    if value is None or value == "":
+        return ""
+    if isinstance(value, dict):
+        parsed = value
+    else:
+        try:
+            parsed = json.loads(value)
+        except (TypeError, ValueError):
+            return MASKED_HEADER_VALUE
+    if not isinstance(parsed, dict):
+        return MASKED_HEADER_VALUE
+    if not parsed:
+        return "{}"
+    return json.dumps(
+        {str(k): _mask_header_value(v) for k, v in parsed.items()},
+        indent=2, sort_keys=True, ensure_ascii=False)
+
+
 def mask_config(config, credential_keys=CREDENTIAL_KEYS):
     """Split a destination config into displayable and redacted parts.
 
@@ -74,7 +130,11 @@ def mask_config(config, credential_keys=CREDENTIAL_KEYS):
             if value:
                 redacted.append(key)
             continue
-        if isinstance(value, (str, int, float, bool)) or value is None:
+        if key == "headers_json" and value:
+            # Custom headers routinely carry literal API keys; never render
+            # them, in the list or in the edit form.
+            shown[key] = mask_headers_json(value)
+        elif isinstance(value, (str, int, float, bool)) or value is None:
             shown[key] = value
         else:
             shown[key] = "…"

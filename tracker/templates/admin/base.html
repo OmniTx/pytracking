@@ -32,6 +32,14 @@
     <a class="{% if request.endpoint == 'admin.system_health' %}active{% endif %}"
        href="{{ url_for('admin.system_health', tenant=tenant.id if tenant else None) }}">System</a>
     {% if super_admin %}
+    <a class="{% if request.endpoint == 'admin.tenants' %}active{% endif %}"
+       href="{{ url_for('admin.tenants') }}">Tenants</a>
+    {% endif %}
+    {% if user.role != 'viewer' %}
+    <a class="{% if request.endpoint == 'admin.users' %}active{% endif %}"
+       href="{{ url_for('admin.users', tenant=tenant.id if tenant else None) }}">Users</a>
+    {% endif %}
+    {% if super_admin %}
     <a class="{% if request.endpoint == 'admin.landing_settings' %}active{% endif %}"
        href="{{ url_for('admin.landing_settings') }}">Landing</a>
     {% endif %}

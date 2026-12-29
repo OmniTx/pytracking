@@ -81,13 +81,26 @@ class AdminStore:
                 cursor.execute(sql, args)
                 return [_user_row(row) for row in cursor.fetchall()]
 
-    def create_user(self, email, password_hash, role, tenant_id=None):
+    def create_user(self, email, password_hash, role, tenant_id=None,
+                    username=None, name=None):
         with self.connection.cursor() as cursor:
-            cursor.execute(
-                "INSERT INTO users (tenant_id, email, password_hash, role, active) "
-                "VALUES (%s, %s, %s, %s, 1)",
-                (tenant_id, email, password_hash, role),
-            )
+            try:
+                cursor.execute(
+                    "INSERT INTO users (tenant_id, email, password_hash, role, "
+                    "active, name, username) VALUES (%s, %s, %s, %s, 1, %s, %s)",
+                    (tenant_id, email, password_hash, role,
+                     name or None, username or None),
+                )
+            except Exception as exc:
+                # Fall back if the name/username columns are not migrated yet;
+                # a duplicate email/username must still surface to the caller.
+                if "Unknown column" not in str(exc):
+                    raise
+                cursor.execute(
+                    "INSERT INTO users (tenant_id, email, password_hash, role, "
+                    "active) VALUES (%s, %s, %s, %s, 1)",
+                    (tenant_id, email, password_hash, role),
+                )
             user_id = cursor.lastrowid
         self.connection.commit()
         return user_id

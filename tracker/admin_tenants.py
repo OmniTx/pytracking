@@ -43,7 +43,8 @@ class TenantStore:
                 "SELECT t.id, t.slug, t.name, t.status, t.created_at, "
                 "  (SELECT COUNT(*) FROM events e WHERE e.tenant_id = t.id), "
                 "  (SELECT COUNT(*) FROM destinations d WHERE d.tenant_id = t.id "
-                "     AND d.active = 1) "
+                "     AND d.active = 1), "
+                "  (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id) "
                 "FROM tenants t ORDER BY t.id"
             )
             return [
@@ -55,6 +56,7 @@ class TenantStore:
                     "created_at": row[4],
                     "event_count": row[5],
                     "destination_count": row[6],
+                    "user_count": row[7] if len(row) > 7 else 0,
                 }
                 for row in cursor.fetchall()
             ]
@@ -95,6 +97,43 @@ class TenantStore:
             "status": row[3],
             "created_at": row[4],
         }
+
+    def create_tenant(self, name, slug):
+        """Insert an active tenant; the unique slug raises on a duplicate."""
+        with self.connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO tenants (name, slug, status) "
+                "VALUES (%s, %s, 'active')",
+                (name, slug),
+            )
+            tenant_id = cursor.lastrowid
+        self.connection.commit()
+        return tenant_id
+
+    def rename_tenant(self, tenant_id, name):
+        with self.connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE tenants SET name = %s WHERE id = %s",
+                (name, tenant_id),
+            )
+            affected = cursor.rowcount
+        self.connection.commit()
+        return bool(affected)
+
+    def set_tenant_status(self, tenant_id, status):
+        """Enable/disable a tenant. There is deliberately no delete: a
+        tenant row anchors events, keys, destinations and users, and
+        disabling already cuts off access and ingestion."""
+        if status not in ("active", "disabled"):
+            raise ValueError("tenant status must be active or disabled")
+        with self.connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE tenants SET status = %s WHERE id = %s",
+                (status, tenant_id),
+            )
+            affected = cursor.rowcount
+        self.connection.commit()
+        return bool(affected)
 
     # -- events -----------------------------------------------------------
 

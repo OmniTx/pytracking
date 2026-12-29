@@ -20,6 +20,7 @@
   <div style="padding:.6rem 0;{% if not loop.first %}border-top:1px solid #a7f0ba;{% endif %}">
     <div style="font-weight:600;font-size:12.5px">
       {% if item.kind == 'browser' %}Browser Write Key (<code>wk_...</code>){% else %}Server / Webhook Key (<code>sk_...</code>){% endif %}
+      {% if item.slug %}· tenant <code>{{ item.slug }}</code>{% endif %}
       {% if item.revealed %}<span class="muted" style="font-weight:400">(revealed)</span>{% endif %}
     </div>
     <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin-top:.35rem">
@@ -50,7 +51,7 @@
   <div class="panel">
     <div class="panel-head">
       <h2>Write &amp; Server Keys</h2>
-      <div class="actions">
+      {% if user.role != 'viewer' %}<div class="actions">
         <form method="post" action="{{ url_for('admin.key_new') }}" class="inline">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <input type="hidden" name="tenant" value="{{ tenant.id }}">
@@ -68,7 +69,7 @@
           <input type="hidden" name="kind" value="server">
           <button class="btn btn-ghost btn-sm" type="submit">+ Server / Webhook key</button>
         </form>
-      </div>
+      </div>{% endif %}
     </div>
     <div class="table-wrap">
       <table class="table table-cards">
@@ -81,7 +82,7 @@
             <td data-label="Active"><span class="pill pill-{{ 'active' if key.active else 'disabled' }}">{{ 'yes' if key.active else 'no' }}</span></td>
             <td data-label="Created" class="muted">{{ key.created_at | localtime }}</td>
             <td class="actions">
-              <div style="display:inline-flex;gap:.35rem;flex-wrap:wrap">
+              {% if user.role != 'viewer' %}<div style="display:inline-flex;gap:.35rem;flex-wrap:wrap">
                 <form method="post" action="{{ url_for('admin.key_reveal', key_id=key.id) }}" class="inline">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                   <input type="hidden" name="tenant" value="{{ tenant.id }}">
@@ -98,7 +99,7 @@
                   <input type="hidden" name="tenant" value="{{ tenant.id }}">
                   <button class="btn btn-danger btn-sm" type="submit">Delete</button>
                 </form>
-              </div>
+              </div>{% endif %}
             </td>
           </tr>
           {% else %}
@@ -192,11 +193,11 @@ if (window.fbq) fbq("track", "Purchase", { value: 49.99, currency: "USD" }, { ev
           <tr>
             <td><code>{{ origin.origin }}</code></td>
             <td>
-              <form method="post" action="{{ url_for('admin.origin_delete', origin_id=origin.id) }}" class="inline">
+              {% if user.role != 'viewer' %}<form method="post" action="{{ url_for('admin.origin_delete', origin_id=origin.id) }}" class="inline">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="tenant" value="{{ tenant.id }}">
                 <button class="btn btn-ghost btn-sm" type="submit">Remove</button>
-              </form>
+              </form>{% endif %}
             </td>
           </tr>
           {% else %}
@@ -205,12 +206,12 @@ if (window.fbq) fbq("track", "Purchase", { value: 49.99, currency: "USD" }, { ev
         </tbody>
       </table>
     </div>
-    <form method="post" action="{{ url_for('admin.origin_new') }}" class="filters" style="margin-top:1rem">
+    {% if user.role != 'viewer' %}<form method="post" action="{{ url_for('admin.origin_new') }}" class="filters" style="margin-top:1rem">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="tenant" value="{{ tenant.id }}">
       <input name="origin" placeholder="https://shop.example.com" required style="min-width:18rem">
       <button class="btn" type="submit">Add origin</button>
-    </form>
+    </form>{% endif %}
     <p class="hint">Exact scheme, host, and port with no trailing slash (e.g. <code>https://shop.example.com</code>).</p>
   </div>
 </div>

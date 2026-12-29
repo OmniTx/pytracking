@@ -44,28 +44,38 @@
           <td data-label="Status"><span class="pill pill-{{ 'active' if dest.active else 'disabled' }}">{{ 'active' if dest.active else 'paused' }}</span></td>
           <td class="actions">
             <a class="btn btn-ghost btn-sm" href="{{ url_for('admin.destination_form', destination_id=dest.id, tenant=tenant.id if tenant else None) }}">Configure</a>
-            <form method="post" action="{{ url_for('admin.destination_toggle', destination_id=dest.id) }}" class="inline">
+            {% if user.role != 'viewer' %}<form method="post" action="{{ url_for('admin.destination_toggle', destination_id=dest.id) }}" class="inline">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               {% if tenant %}<input type="hidden" name="tenant" value="{{ tenant.id }}">{% endif %}
               <button class="btn btn-ghost btn-sm" type="submit">{{ 'Pause' if dest.active else 'Enable' }}</button>
-            </form>
+            </form>{% endif %}
+            {% if user.role != 'viewer' %}
             <form method="post" action="{{ url_for('admin.destination_test', destination_id=dest.id) }}" class="inline">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               {% if tenant %}<input type="hidden" name="tenant" value="{{ tenant.id }}">{% endif %}
               <button class="btn btn-sm" type="submit">Send test event</button>
             </form>
+            <form method="post" action="{{ url_for('admin.destination_delete', destination_id=dest.id) }}" class="inline"
+                  onsubmit="return confirm({{ ('Delete destination ' ~ dest.name ~ ' (' ~ dest.type ~ ')? Events will no longer be sent there and its delivery history will be removed. This cannot be undone.')|tojson }});">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              {% if tenant %}<input type="hidden" name="tenant" value="{{ tenant.id }}">{% endif %}
+              <button class="btn btn-danger btn-sm" type="submit">Delete</button>
+            </form>
+            {% endif %}
           </td>
         </tr>
         {% else %}
-        <tr><td colspan="6" class="empty">No destinations configured.</td></tr>
+        <tr><td colspan="6" class="empty">No destinations configured.{% if user.role != 'viewer' %} <a href="#add-destination">Add the first destination</a> so events have somewhere to go.{% endif %}</td></tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
 </div>
 
-<div class="panel" style="max-width:44rem">
+{% if user.role != 'viewer' %}
+<div class="panel" style="max-width:44rem" id="add-destination">
   <h2>Add destination</h2>
+  <p class="hint">The provider identifier and its credential are required (for a server template, the endpoint URL; its secret is optional). Empty destinations are refused so events do not silently go nowhere.</p>
   <form method="post" action="{{ url_for('admin.destination_new') }}" class="stack" id="add-dest-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     {% if tenant %}
@@ -126,6 +136,7 @@
     <button class="btn" type="submit">Add destination</button>
   </form>
 </div>
+{% endif %}
 
 <script>
 (function () {

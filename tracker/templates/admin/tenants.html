@@ -1,0 +1,71 @@
+{% extends "admin/base.html" %}
+{# SPDX-License-Identifier: Apache-2.0 #}
+{% block title %}Tenants · pytracking{% endblock %}
+{% block body %}
+<div class="page-head">
+  <h1>Tenants</h1>
+  <a class="btn" href="#create-tenant">+ New tenant</a>
+</div>
+<p class="hint">Provision a store here: creating a tenant also creates its browser (<code>wk_</code>) and server (<code>sk_</code>) key pair and shows the keys once. Tenants are never deleted from this screen, because their events, keys, destinations and users hang off the tenant row. Disable a tenant instead: its users lose access and its events are rejected, with all data kept.</p>
+
+<div class="panel">
+  <div class="table-wrap">
+    <table class="table table-cards">
+      <thead>
+        <tr><th>Name</th><th>Slug</th><th>Status</th><th>Destinations</th><th>Users</th><th>Events</th><th>Manage</th></tr>
+      </thead>
+      <tbody>
+        {% for t in tenants %}
+        <tr>
+          <td data-label="Name">{{ t.name }}</td>
+          <td data-label="Slug"><code>{{ t.slug }}</code></td>
+          <td data-label="Status"><span class="pill pill-{{ 'active' if t.status == 'active' else 'disabled' }}">{{ t.status }}</span></td>
+          <td data-label="Destinations">{{ t.get('destination_count', 0) }}</td>
+          <td data-label="Users">{{ t.get('user_count', 0) }}</td>
+          <td data-label="Events">{{ t.get('event_count', 0) }}</td>
+          <td class="actions">
+            <div style="display:inline-flex;gap:.35rem;flex-wrap:wrap">
+              <a class="btn btn-ghost btn-sm" href="{{ url_for('admin.overview', tenant=t.id) }}">Open</a>
+              <a class="btn btn-ghost btn-sm" href="{{ url_for('admin.settings', tenant=t.id) }}">Keys &amp; origins</a>
+              <a class="btn btn-ghost btn-sm" href="{{ url_for('admin.users', tenant=t.id) }}">Users</a>
+              <a class="btn btn-ghost btn-sm" href="{{ url_for('admin.destinations', tenant=t.id) }}">Destinations</a>
+            </div>
+            <form method="post" action="{{ url_for('admin.tenant_rename', tenant_id=t.id) }}" class="inline" style="display:inline-flex;gap:.35rem;flex-wrap:wrap;margin-top:.4rem">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <label class="muted" for="rename-{{ t.id }}">Rename</label>
+              <input id="rename-{{ t.id }}" name="name" value="{{ t.name }}" required maxlength="255">
+              <button class="btn btn-ghost btn-sm" type="submit">Save name</button>
+            </form>
+            <form method="post" action="{{ url_for('admin.tenant_status', tenant_id=t.id) }}" class="inline" style="margin-top:.4rem"
+                  onsubmit="return confirm({{ (('Disable tenant ' ~ t.slug ~ '? Its users will lose access and its events will be rejected. Data is kept and you can re-enable it.') if t.status == 'active' else ('Enable tenant ' ~ t.slug ~ '? Its users regain access and its events are accepted again.'))|tojson }});">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="status" value="{{ 'disabled' if t.status == 'active' else 'active' }}">
+              <button class="btn {{ 'btn-danger' if t.status == 'active' else '' }} btn-sm" type="submit">{{ 'Disable' if t.status == 'active' else 'Enable' }}</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="empty">No tenants yet. <a href="#create-tenant">Create the first tenant</a> to get its key pair.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="panel" style="max-width:44rem" id="create-tenant">
+  <h2>Create tenant</h2>
+  <form method="post" action="{{ url_for('admin.tenant_new') }}" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label for="tenant-name">Name</label>
+    <input id="tenant-name" name="name" required maxlength="255" placeholder="Example Store">
+    <p class="hint">Display name shown across the admin.</p>
+    <label for="tenant-slug">Slug</label>
+    <input id="tenant-slug" name="slug" required maxlength="128" pattern="[a-z0-9][a-z0-9-]*[a-z0-9]|[a-z0-9]" placeholder="example-store">
+    <p class="hint">Unique, lowercase letters, digits and hyphens. Used in labels and audit records; pick carefully, it cannot be renamed here.</p>
+    <label for="tenant-origin">First allowed origin <span class="muted">(optional)</span></label>
+    <input id="tenant-origin" name="origin" placeholder="https://shop.example.com">
+    <p class="hint">Exact scheme, host and port with no trailing slash. Browser events from other origins are rejected; add more later under Keys &amp; origins.</p>
+    <button class="btn" type="submit">Create tenant + key pair</button>
+  </form>
+</div>
+{% endblock %}
