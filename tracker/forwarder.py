@@ -107,9 +107,18 @@ class Forwarder:
         self.max_delay = max_delay
         self.lock_seconds = lock_seconds
 
-    def run_once(self):
-        """Materialise, claim and process one batch. Returns a summary dict."""
-        materialised = self.store.materialise(self.batch)
+    def run_once(self, event_row_id=None):
+        """Materialise, claim and process one batch. Returns a summary dict.
+
+        *event_row_id* scopes materialisation to the just-inserted event
+        (inline flush); claiming due deliveries stays global either way.
+        Without it, materialisation is global (cron backfill).
+        """
+        if event_row_id is not None:
+            materialised = self.store.materialise(
+                self.batch, event_row_id=event_row_id)
+        else:
+            materialised = self.store.materialise(self.batch)
         token, rows = self.store.claim(self.batch, self.lock_seconds)
         summary = {
             "materialised": materialised,
@@ -241,16 +250,25 @@ def instant_forwarding_enabled():
     return instant_forwarding_mode() != "off"
 
 
-def flush_connection_sync(connection, batch=10, debug_logger=None):
+def flush_connection_sync(connection, batch=10, debug_logger=None,
+                          event_row_id=None):
     """Materialise and send one small batch on an already-open DB connection.
 
     Runs inside the request before returning ``204`` so hosts like cPanel
     LiteSpeed/CloudLinux (which freeze daemon threads after a response ends)
     deliver conversions in under a second while browser beacons/fetch remain
     non-blocking. Returns ``True`` if the pass completed without error.
+
+    *event_row_id* is the just-inserted event: materialisation is scoped to
+    it instead of anti-joining all retained history on every request. The
+    cron pass stays global and backfills anything missed.
     """
     try:
-        Forwarder(MySQLStore(connection), batch=batch).run_once()
+        forwarder = Forwarder(MySQLStore(connection), batch=batch)
+        if event_row_id is not None:
+            forwarder.run_once(event_row_id=event_row_id)
+        else:
+            forwarder.run_once()
         return True
     except Exception as exc:
         try:

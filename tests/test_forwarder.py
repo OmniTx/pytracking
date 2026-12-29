@@ -8,12 +8,16 @@ makes a second concurrent run pick up different work.
 """
 
 import os
+import sqlite3
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from tracker import forwarder as forwarder_mod
 from tracker.forwarder import Forwarder, backoff_seconds, redact
+from tracker.store import MySQLStore
 
 
 EVENT = {
@@ -40,11 +44,13 @@ class FakeStore:
         self.destinations = (destinations if destinations is not None
                              else {1: DESTINATION})
         self.materialised = materialised
+        self.materialise_calls = []
         self.delivered = []
         self.retried = []
         self.dead = []
 
-    def materialise(self, limit):
+    def materialise(self, limit, event_row_id=None):
+        self.materialise_calls.append((limit, event_row_id))
         return self.materialised
 
     def claim(self, limit, lock_seconds):
@@ -199,6 +205,123 @@ class ClaimSafetyTests(unittest.TestCase):
         summary = make_forwarder(store).run_once()
         self.assertEqual(summary["claimed"], 0)
         self.assertEqual(len(store.delivered), 1)
+
+
+class _CaptureCursor:
+    rowcount = 0
+
+    def __init__(self, sink):
+        self.sink = sink
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def execute(self, sql, params=None):
+        self.sink.append((sql, params))
+
+
+class _CaptureConnection:
+    def __init__(self):
+        self.queries = []
+
+    def cursor(self):
+        return _CaptureCursor(self.queries)
+
+    def commit(self):
+        pass
+
+
+class MaterialiseScopeTests(unittest.TestCase):
+    """Inline materialise is scoped to the just-inserted event; the cron
+    pass stays global so it still backfills anything missed."""
+
+    def test_global_materialise_has_no_event_scope(self):
+        conn = _CaptureConnection()
+        MySQLStore(conn).materialise(50)
+        sql, params = conn.queries[0]
+        self.assertNotIn("e.id = %s", sql)
+        self.assertEqual(params, (50,))
+
+    def test_scoped_materialise_filters_to_one_event(self):
+        conn = _CaptureConnection()
+        MySQLStore(conn).materialise(10, event_row_id=4242)
+        sql, params = conn.queries[0]
+        self.assertIn("e.id = %s", sql)
+        self.assertEqual(params, (4242, 10))
+
+    def test_run_once_passes_scope_only_when_given(self):
+        store = FakeStore([])
+        make_forwarder(store).run_once()
+        make_forwarder(store).run_once(event_row_id=7)
+        self.assertEqual(store.materialise_calls, [(50, None), (50, 7)])
+
+    def test_inline_flush_passes_event_row_id(self):
+        seen = {}
+
+        class FakeFwd:
+            def __init__(self, store, batch=10):
+                seen["batch"] = batch
+
+            def run_once(self, event_row_id=None):
+                seen["event_row_id"] = event_row_id
+                return {}
+
+        with patch.object(forwarder_mod, "Forwarder", FakeFwd):
+            self.assertTrue(forwarder_mod.flush_connection_sync(
+                object(), batch=10, event_row_id=99))
+        self.assertEqual(seen, {"batch": 10, "event_row_id": 99})
+
+    def test_scoped_query_skips_history_global_backfills(self):
+        # Run the exact SQL the store emits (dialect-translated) against a
+        # seeded history: 200 delivered events, one older event missing a
+        # delivery, and the just-inserted event missing all of them.
+        def emitted(event_row_id=None):
+            conn = _CaptureConnection()
+            MySQLStore(conn).materialise(10, event_row_id=event_row_id)
+            sql, params = conn.queries[0]
+            sql = (sql.replace("INSERT IGNORE", "INSERT OR IGNORE")
+                      .replace("NOW()", "CURRENT_TIMESTAMP")
+                      .replace("%s", "?"))
+            return sql, params
+
+        db = sqlite3.connect(":memory:")
+        db.executescript(
+            "CREATE TABLE events (id INTEGER PRIMARY KEY, tenant_id INTEGER);"
+            "CREATE TABLE destinations (id INTEGER PRIMARY KEY,"
+            " tenant_id INTEGER, active INTEGER);"
+            "CREATE TABLE deliveries (id INTEGER PRIMARY KEY,"
+            " tenant_id INTEGER, event_row_id INTEGER,"
+            " destination_id INTEGER, status TEXT, next_attempt_at TEXT,"
+            " UNIQUE(event_row_id, destination_id));"
+        )
+        db.executemany("INSERT INTO destinations VALUES (?, 1, 1)",
+                       [(1,), (2,)])
+        db.executemany("INSERT INTO events VALUES (?, 1)",
+                       [(e,) for e in range(1, 203)])
+        db.executemany(
+            "INSERT INTO deliveries (tenant_id, event_row_id,"
+            " destination_id, status) VALUES (1, ?, ?, 'delivered')",
+            [(e, d) for e in range(1, 201) for d in (1, 2)]
+            + [(201, 1)],  # older event 201 lacks destination 2
+        )
+        # Just-inserted event 202 has no deliveries yet.
+        sql, params = emitted(event_row_id=202)
+        cursor = db.execute(sql, params)
+        self.assertEqual(cursor.rowcount, 2)
+        self.assertEqual(
+            db.execute("SELECT COUNT(*) FROM deliveries"
+                       " WHERE event_row_id = 201").fetchone()[0], 1)
+        # Idempotent: a second scoped pass inserts nothing.
+        self.assertEqual(db.execute(sql, params).rowcount, 0)
+        # The global (cron) pass still backfills the older gap.
+        sql, params = emitted()
+        self.assertEqual(db.execute(sql, params).rowcount, 1)
+        self.assertEqual(
+            db.execute("SELECT COUNT(*) FROM deliveries"
+                       " WHERE event_row_id = 201").fetchone()[0], 2)
 
 
 class RedactionTests(unittest.TestCase):
