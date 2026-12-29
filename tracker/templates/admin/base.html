@@ -6,13 +6,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>{% block title %}pytracking{% endblock %}</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='admin.css') }}">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='admin.css') }}?v=20261229-ca">
 <script src="{{ url_for('static', filename='htmx.min.js') }}" defer></script>
 <noscript><style>
 @media (max-width: 900px) {
   .nav-toggle { display: none; }
-  .shell-nav { display: flex; }
-  .shell-meta { display: flex; }
+  .shell-tenant, .shell-nav, .shell-meta { display: flex; }
 }
 </style></noscript>
 </head>
@@ -20,45 +22,14 @@
 {% set nav_tenant = nav_tenant_id if nav_tenant_id else ('all' if super_admin else None) %}
 <a class="skip-link" href="#main">Skip to main content</a>
 <header class="shell-header">
-  <a class="brand" href="{{ url_for('admin.overview', tenant=nav_tenant) }}">pytracking</a>
+  <a class="brand" href="{{ url_for('admin.overview', tenant=nav_tenant) }}"><span class="brand-mark" aria-hidden="true">◈</span>pytracking<span class="brand-version">ADMIN</span></a>
   {% if user %}
   <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="shell-nav"
           onclick="var n=document.getElementById('shell-nav'),m=document.getElementById('shell-meta');var o=n.classList.toggle('open');m.classList.toggle('open',o);this.setAttribute('aria-expanded',o?'true':'false');">
     Menu{% if super_admin %} · {{ switcher_tenant.slug if switcher_tenant else 'All tenants' }}{% elif tenant %} · {{ tenant.slug }}{% endif %}
   </button>
-  <nav class="shell-nav" id="shell-nav" aria-label="Admin">
-    <a class="{% if request.endpoint == 'admin.overview' %}active{% endif %}"{% if request.endpoint == 'admin.overview' %} aria-current="page"{% endif %}
-       href="{{ url_for('admin.overview', tenant=nav_tenant) }}">Overview</a>
-    <a class="{% if request.endpoint in ('admin.events', 'admin.event_detail') %}active{% endif %}"{% if request.endpoint in ('admin.events', 'admin.event_detail') %} aria-current="page"{% endif %}
-       href="{{ url_for('admin.events', tenant=nav_tenant) }}">Events</a>
-    <a class="{% if request.endpoint == 'admin.deliveries' %}active{% endif %}"{% if request.endpoint == 'admin.deliveries' %} aria-current="page"{% endif %}
-       href="{{ url_for('admin.deliveries', tenant=nav_tenant) }}">Deliveries</a>
-    <a class="{% if request.endpoint in ('admin.destinations', 'admin.destination_form') %}active{% endif %}"{% if request.endpoint in ('admin.destinations', 'admin.destination_form') %} aria-current="page"{% endif %}
-       href="{{ url_for('admin.destinations', tenant=nav_tenant) }}">Destinations</a>
-    <a class="{% if request.endpoint == 'admin.settings' %}active{% endif %}"{% if request.endpoint == 'admin.settings' %} aria-current="page"{% endif %}
-       href="{{ url_for('admin.settings', tenant=nav_tenant) }}">Sources &amp; SDK</a>
-    <a class="{% if request.endpoint == 'admin.debug' %}active{% endif %}"{% if request.endpoint == 'admin.debug' %} aria-current="page"{% endif %}
-       href="{{ url_for('admin.debug', tenant=nav_tenant) }}">Debugger</a>
-    <a class="{% if request.endpoint == 'admin.system_health' %}active{% endif %}"{% if request.endpoint == 'admin.system_health' %} aria-current="page"{% endif %}
-       href="{{ url_for('admin.system_health', tenant=nav_tenant) }}">System</a>
-    {% if super_admin %}
-    <a class="{% if request.endpoint == 'admin.tenants' %}active{% endif %}"{% if request.endpoint == 'admin.tenants' %} aria-current="page"{% endif %}
-       href="{{ url_for('admin.tenants', tenant=nav_tenant) }}">Tenants</a>
-    {% endif %}
-    {% if user.role != 'viewer' %}
-    <a class="{% if request.endpoint == 'admin.users' %}active{% endif %}"{% if request.endpoint == 'admin.users' %} aria-current="page"{% endif %}
-       href="{{ url_for('admin.users', tenant=nav_tenant) }}">Users</a>
-    {% endif %}
-    {% if super_admin %}
-    <a class="{% if request.endpoint == 'admin.landing_settings' %}active{% endif %}"{% if request.endpoint == 'admin.landing_settings' %} aria-current="page"{% endif %}
-       href="{{ url_for('admin.landing_settings', tenant=nav_tenant) }}">Landing</a>
-    {% endif %}
-    <a class="{% if request.endpoint == 'admin.opinions' %}active{% endif %}"{% if request.endpoint == 'admin.opinions' %} aria-current="page"{% endif %}
-       href="{{ url_for('admin.opinions', tenant=nav_tenant) }}">Audit</a>
-    <a class="{% if request.endpoint == 'admin.profile' %}active{% endif %}"{% if request.endpoint == 'admin.profile' %} aria-current="page"{% endif %}
-       href="{{ url_for('admin.profile', tenant=nav_tenant) }}">Profile</a>
-  </nav>
-  <div class="shell-meta" id="shell-meta">
+  <div class="shell-tenant">
+    <span class="shell-tenant-label">Tenant</span>
     {% if super_admin %}
     <form class="tenant-switcher" method="get" action="{{ request.path }}">
       <label class="sr-only" for="tenant-switcher">Tenant</label>
@@ -77,6 +48,43 @@
     {% elif tenant %}
     <span class="tenant-tag">{{ tenant.slug }}</span>
     {% endif %}
+  </div>
+  <nav class="shell-nav" id="shell-nav" aria-label="Admin">
+    <span class="nav-label">Monitor</span>
+    <a class="{% if request.endpoint == 'admin.overview' %}active{% endif %}"{% if request.endpoint == 'admin.overview' %} aria-current="page"{% endif %}
+       href="{{ url_for('admin.overview', tenant=nav_tenant) }}"><span class="nav-icon" aria-hidden="true">▦</span>Overview</a>
+    <a class="{% if request.endpoint in ('admin.events', 'admin.event_detail') %}active{% endif %}"{% if request.endpoint in ('admin.events', 'admin.event_detail') %} aria-current="page"{% endif %}
+       href="{{ url_for('admin.events', tenant=nav_tenant) }}"><span class="nav-icon" aria-hidden="true">◉</span>Events</a>
+    <a class="{% if request.endpoint == 'admin.deliveries' %}active{% endif %}"{% if request.endpoint == 'admin.deliveries' %} aria-current="page"{% endif %}
+       href="{{ url_for('admin.deliveries', tenant=nav_tenant) }}"><span class="nav-icon" aria-hidden="true">➤</span>Deliveries</a>
+    <span class="nav-label">Configure</span>
+    <a class="{% if request.endpoint in ('admin.destinations', 'admin.destination_form') %}active{% endif %}"{% if request.endpoint in ('admin.destinations', 'admin.destination_form') %} aria-current="page"{% endif %}
+       href="{{ url_for('admin.destinations', tenant=nav_tenant) }}"><span class="nav-icon" aria-hidden="true">◎</span>Destinations</a>
+    <a class="{% if request.endpoint == 'admin.settings' %}active{% endif %}"{% if request.endpoint == 'admin.settings' %} aria-current="page"{% endif %}
+       href="{{ url_for('admin.settings', tenant=nav_tenant) }}"><span class="nav-icon" aria-hidden="true">⌘</span>Sources &amp; SDK</a>
+    <a class="{% if request.endpoint == 'admin.debug' %}active{% endif %}"{% if request.endpoint == 'admin.debug' %} aria-current="page"{% endif %}
+       href="{{ url_for('admin.debug', tenant=nav_tenant) }}"><span class="nav-icon" aria-hidden="true">⬢</span>Debugger</a>
+    <span class="nav-label">Admin</span>
+    <a class="{% if request.endpoint == 'admin.system_health' %}active{% endif %}"{% if request.endpoint == 'admin.system_health' %} aria-current="page"{% endif %}
+       href="{{ url_for('admin.system_health', tenant=nav_tenant) }}"><span class="nav-icon" aria-hidden="true">⚙</span>System</a>
+    {% if super_admin %}
+    <a class="{% if request.endpoint == 'admin.tenants' %}active{% endif %}"{% if request.endpoint == 'admin.tenants' %} aria-current="page"{% endif %}
+       href="{{ url_for('admin.tenants', tenant=nav_tenant) }}"><span class="nav-icon" aria-hidden="true">▤</span>Tenants</a>
+    {% endif %}
+    {% if user.role != 'viewer' %}
+    <a class="{% if request.endpoint == 'admin.users' %}active{% endif %}"{% if request.endpoint == 'admin.users' %} aria-current="page"{% endif %}
+       href="{{ url_for('admin.users', tenant=nav_tenant) }}"><span class="nav-icon" aria-hidden="true">☷</span>Users</a>
+    {% endif %}
+    {% if super_admin %}
+    <a class="{% if request.endpoint == 'admin.landing_settings' %}active{% endif %}"{% if request.endpoint == 'admin.landing_settings' %} aria-current="page"{% endif %}
+       href="{{ url_for('admin.landing_settings', tenant=nav_tenant) }}"><span class="nav-icon" aria-hidden="true">▣</span>Landing</a>
+    {% endif %}
+    <a class="{% if request.endpoint == 'admin.opinions' %}active{% endif %}"{% if request.endpoint == 'admin.opinions' %} aria-current="page"{% endif %}
+       href="{{ url_for('admin.opinions', tenant=nav_tenant) }}"><span class="nav-icon" aria-hidden="true">☰</span>Audit</a>
+    <a class="{% if request.endpoint == 'admin.profile' %}active{% endif %}"{% if request.endpoint == 'admin.profile' %} aria-current="page"{% endif %}
+       href="{{ url_for('admin.profile', tenant=nav_tenant) }}"><span class="nav-icon" aria-hidden="true">○</span>Profile</a>
+  </nav>
+  <div class="shell-meta" id="shell-meta">
     <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Dark theme" aria-pressed="false" title="Toggle dark theme">◐</button>
     <a class="who" href="{{ url_for('admin.profile', tenant=nav_tenant) }}">{{ user.name or user.username or user.email }}</a>
     <form method="post" action="{{ url_for('admin.logout') }}" class="inline">

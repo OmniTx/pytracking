@@ -148,27 +148,32 @@ def render_landing_html(cfg):
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>{title}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
 <style>
   *,*::before,*::after{{box-sizing:border-box}}
-  body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1.5rem;color:#17171c;background:radial-gradient(60rem 30rem at 20% -10%,#e0e3ff,transparent),radial-gradient(50rem 26rem at 110% 110%,#ede9fe,transparent),#f7f7f8;font:15px/1.6 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}}
-  .card{{width:100%;max-width:34rem;background:#fff;border:1px solid #e6e6ea;border-radius:20px;padding:2.25rem;box-shadow:0 1px 2px rgba(16,16,20,.05),0 24px 48px rgba(16,16,20,.08)}}
-  .logo{{width:44px;height:44px;border-radius:13px;background:linear-gradient(135deg,#5e6ad2,#8b5cf6);margin-bottom:1.25rem}}
-  .badge{{display:inline-flex;align-items:center;gap:.45rem;font-size:.72rem;font-weight:650;letter-spacing:.04em;text-transform:uppercase;color:#15803d;background:#dcfce7;border-radius:999px;padding:.28rem .65rem;margin-bottom:1rem}}
-  .badge::before{{content:"";width:7px;height:7px;border-radius:50%;background:#22c55e}}
-  h1{{margin:0 0 .65rem;font-size:1.65rem;font-weight:650;line-height:1.2;letter-spacing:-.025em}}
-  p{{margin:0;color:#6b7280;white-space:pre-line}}
+  body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1.5rem;color:#0a0a0a;background:#f7f7f5;font:15px/1.6 Manrope,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}}
+  .card{{width:100%;max-width:34rem;background:#fff;border:1px solid #e3e5e0;border-radius:2px;padding:2.25rem}}
+  .brand{{display:flex;align-items:center;gap:.6rem;margin-bottom:1.6rem;font-weight:800;letter-spacing:-.02em}}
+  .logo{{width:30px;height:30px;display:grid;place-items:center;background:#cdff32;color:#111608;font-size:17px;border-radius:2px}}
+  .eyebrow{{margin-left:auto;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:.65rem;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:#5f6360}}
+  .badge{{display:inline-flex;align-items:center;gap:.45rem;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:.68rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#3f6212;background:#eef7d6;border-radius:2px;padding:.32rem .6rem;margin-bottom:1rem}}
+  .badge::before{{content:"";width:7px;height:7px;border-radius:50%;background:#65a30d}}
+  h1{{margin:0 0 .65rem;font-size:1.85rem;font-weight:800;line-height:1.15;letter-spacing:-.035em}}
+  p{{margin:0;color:#5f6360;white-space:pre-line}}
   .actions{{margin-top:1.5rem}}
-  .btn{{display:inline-block;padding:.65rem 1.15rem;background:#5e6ad2;color:#fff;text-decoration:none;font-size:.9rem;font-weight:600;border-radius:10px}}
-  .btn:hover{{background:#4c58c4}}
-  .foot{{margin-top:1.75rem;padding-top:1rem;border-top:1px solid #e6e6ea;font-size:.85rem;color:#6b7280;display:flex;gap:.5rem;flex-wrap:wrap}}
-  .foot a{{color:#5e6ad2;text-decoration:none;font-weight:550}}
+  .btn{{display:inline-block;padding:.65rem 1.15rem;background:#cdff32;color:#111608;text-decoration:none;font-size:.9rem;font-weight:800;border-radius:2px}}
+  .btn:hover{{background:#b8e62b}}
+  .foot{{margin-top:1.75rem;padding-top:1rem;border-top:1px solid #e3e5e0;font-size:.85rem;color:#5f6360;display:flex;gap:.5rem;flex-wrap:wrap}}
+  .foot a{{color:#3f6212;text-decoration:none;font-weight:700}}
   .foot a:hover{{text-decoration:underline}}
-  @media(prefers-color-scheme:dark){{body{{color:#f4f4f5;background:radial-gradient(60rem 30rem at 20% -10%,#23234a,transparent),radial-gradient(50rem 26rem at 110% 110%,#2e1a4d,transparent),#0f0f12}}.card{{background:#17171c;border-color:#26262e;box-shadow:none}}p{{color:#a1a1aa}}.foot{{border-color:#26262e;color:#a1a1aa}}.badge{{background:#123524;color:#7ee2a8}}}}
+  @media(prefers-color-scheme:dark){{body{{color:#eef2ea;background:#0c0e0c}}.card{{background:#121612;border-color:#242a24}}p{{color:#a8b0a6}}.foot{{border-color:#242a24;color:#a8b0a6}}.foot a{{color:#cdff32}}.badge{{background:#26300f;color:#cdff32}}.badge::before{{background:#cdff32}}.eyebrow{{color:#8b938a}}}}
 </style>
 </head>
 <body>
   <main class="card">
-    <div class="logo" aria-hidden="true"></div>
+    <div class="brand"><span class="logo" aria-hidden="true">◈</span>pytracking<span class="eyebrow">Endpoint</span></div>
     {badge_html}
     <h1>{headline}</h1>
     <p>{description}</p>
