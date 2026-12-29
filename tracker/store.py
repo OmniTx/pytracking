@@ -40,8 +40,21 @@ class MySQLStore:
 
     # -- queue ------------------------------------------------------------
 
-    def materialise(self, limit):
-        """Create pending deliveries for events that lack one. Idempotent."""
+    def materialise(self, limit, event_row_id=None):
+        """Create pending deliveries for events that lack one. Idempotent.
+
+        With *event_row_id* set (the inline flush right after an insert),
+        only that event is considered, so the anti-join probes its active
+        destinations instead of every retained event. Without it (cron,
+        async flush, admin flush) the scan stays global, which is what
+        backfills anything the inline pass missed.
+        """
+        if event_row_id is not None:
+            scope = "WHERE e.id = %s AND dl.id IS NULL "
+            params = (event_row_id, limit)
+        else:
+            scope = "WHERE dl.id IS NULL "
+            params = (limit,)
         with self.connection.cursor() as cursor:
             cursor.execute(
                 "INSERT IGNORE INTO deliveries "
@@ -52,9 +65,9 @@ class MySQLStore:
                 "  ON d.tenant_id = e.tenant_id AND d.active = 1 "
                 "LEFT JOIN deliveries dl "
                 "  ON dl.event_row_id = e.id AND dl.destination_id = d.id "
-                "WHERE dl.id IS NULL "
-                "LIMIT %s",
-                (limit,),
+                + scope
+                + "LIMIT %s",
+                params,
             )
             inserted = cursor.rowcount
         self.connection.commit()
