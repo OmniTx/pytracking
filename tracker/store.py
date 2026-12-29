@@ -48,6 +48,16 @@ class MySQLStore:
         destinations instead of every retained event. Without it (cron,
         async flush, admin flush) the scan stays global, which is what
         backfills anything the inline pass missed.
+
+        Deliberately does not commit: the only caller is
+        ``Forwarder.run_once``, which claims on this same connection
+        immediately after, and the claim's commit covers this insert too.
+        Committing here as well would cost a second round trip (and fsync)
+        per run for no durability gain. If the claim fails, the rollback
+        discards these rows and the next run re-materialises them, which
+        is safe because the insert is idempotent (``INSERT IGNORE`` on the
+        ``(event_row_id, destination_id)`` unique key). A future caller
+        that materialises without a following claim must commit itself.
         """
         if event_row_id is not None:
             scope = "WHERE e.id = %s AND dl.id IS NULL "
@@ -70,7 +80,7 @@ class MySQLStore:
                 params,
             )
             inserted = cursor.rowcount
-        self.connection.commit()
+        # No commit here: claim() on this connection commits both. See above.
         return inserted
 
     def claim(self, limit, lock_seconds):

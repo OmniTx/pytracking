@@ -223,16 +223,20 @@ class _CaptureCursor:
     def execute(self, sql, params=None):
         self.sink.append((sql, params))
 
+    def fetchall(self):
+        return []
+
 
 class _CaptureConnection:
     def __init__(self):
         self.queries = []
+        self.commits = 0
 
     def cursor(self):
         return _CaptureCursor(self.queries)
 
     def commit(self):
-        pass
+        self.commits += 1
 
 
 class MaterialiseScopeTests(unittest.TestCase):
@@ -252,6 +256,22 @@ class MaterialiseScopeTests(unittest.TestCase):
         sql, params = conn.queries[0]
         self.assertIn("e.id = %s", sql)
         self.assertEqual(params, (4242, 10))
+
+    def test_materialise_and_claim_commit_once(self):
+        # run_once always claims on the same connection right after
+        # materialising, so the claim's commit covers the insert too:
+        # one commit per run, not two, on both the cron (global) and
+        # inline (scoped) paths.
+        for kwargs in ({}, {"event_row_id": 7}):
+            conn = _CaptureConnection()
+            store = MySQLStore(conn)
+            store.materialise(50, **kwargs)
+            self.assertEqual(conn.commits, 0)
+            store.claim(50, 120)
+            self.assertEqual(conn.commits, 1)
+            self.assertEqual(
+                [sql.split()[0] for sql, _ in conn.queries],
+                ["INSERT", "UPDATE", "SELECT"])
 
     def test_run_once_passes_scope_only_when_given(self):
         store = FakeStore([])
