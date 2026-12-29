@@ -214,27 +214,25 @@ class TenantStore:
         with self.connection.cursor() as cursor:
             cursor.execute(sql, args)
             rows = cursor.fetchall()
-        return [
-            {
-                "id": row[0],
-                "tenant_id": row[1],
-                "type": row[2],
-                "name": row[3],
-                "active": bool(row[4]),
-                # Decrypted only so the form can show identifiers; the
-                # template masks every credential field.
-                "config": _destination_config(row[5], row[6]),
-                "encrypted": bool(row[6]),
-                "created_at": row[7],
-            }
-            for row in rows
-        ]
+        return [_destination_row(row) for row in rows]
 
     def get_destination(self, destination_id, tenant_id=None):
-        for dest in self.list_destinations(tenant_id):
-            if dest["id"] == destination_id:
-                return dest
-        return None
+        """Fetch one destination by id, tenant-scoped like the list.
+
+        Filtering in SQL instead of listing every destination and matching in
+        Python: the list form also decrypts every row's config, so opening
+        one destination paid for all of them.
+        """
+        clause, scope_args = _scope(tenant_id)
+        with self.connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT id, tenant_id, type, name, active, config_json, "
+                "config_enc, created_at FROM destinations "
+                "WHERE id = %s" + clause,
+                (destination_id,) + scope_args,
+            )
+            row = cursor.fetchone()
+        return _destination_row(row) if row is not None else None
 
     def save_destination(self, tenant_id, dest_type, name, config,
                          destination_id=None):
@@ -616,6 +614,21 @@ def _parse(value):
         return json.loads(value)
     except (TypeError, ValueError):
         return {}
+
+
+def _destination_row(row):
+    return {
+        "id": row[0],
+        "tenant_id": row[1],
+        "type": row[2],
+        "name": row[3],
+        "active": bool(row[4]),
+        # Decrypted only so the form can show identifiers; the
+        # template masks every credential field.
+        "config": _destination_config(row[5], row[6]),
+        "encrypted": bool(row[6]),
+        "created_at": row[7],
+    }
 
 
 def _destination_config(config_json, config_enc):
