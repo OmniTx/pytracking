@@ -7,6 +7,7 @@ takes the rows it will work on and stamps them with a per-run token, so a
 second run cannot pick up the same delivery.
 """
 
+import copy
 import json
 import os
 import re
@@ -106,10 +107,25 @@ class Forwarder:
         self.base_delay = base_delay
         self.max_delay = max_delay
         self.lock_seconds = lock_seconds
+        # Per-run memo tables; created by run_once, dropped when it returns.
+        # None outside a run, so nothing is ever cached across runs (the
+        # cron drain loop reuses one Forwarder for several run_once calls).
+        self._event_memo = None
+        self._destination_memo = None
+        self._stitch_memo = None
 
-    def run_once(self):
-        """Materialise, claim and process one batch. Returns a summary dict."""
-        materialised = self.store.materialise(self.batch)
+    def run_once(self, event_row_id=None):
+        """Materialise, claim and process one batch. Returns a summary dict.
+
+        *event_row_id* scopes materialisation to the just-inserted event
+        (inline flush); claiming due deliveries stays global either way.
+        Without it, materialisation is global (cron backfill).
+        """
+        if event_row_id is not None:
+            materialised = self.store.materialise(
+                self.batch, event_row_id=event_row_id)
+        else:
+            materialised = self.store.materialise(self.batch)
         token, rows = self.store.claim(self.batch, self.lock_seconds)
         summary = {
             "materialised": materialised,
@@ -120,23 +136,77 @@ class Forwarder:
             "suppressed": 0,
             "errors": [],
         }
-        for row in rows:
-            outcome = self._process(row)
-            summary[outcome] = summary.get(outcome, 0) + 1
+        # One event usually fans out to several destinations and one
+        # destination serves many events, so the same load_event /
+        # load_destination / stitch repeats within a batch. Memoise those
+        # lookups for this run only: a destination edited or deactivated
+        # mid-batch takes effect from the next run, not halfway through.
+        self._event_memo = {}
+        self._destination_memo = {}
+        self._stitch_memo = {}
+        try:
+            for row in rows:
+                outcome = self._process(row)
+                summary[outcome] = summary.get(outcome, 0) + 1
+        finally:
+            self._event_memo = None
+            self._destination_memo = None
+            self._stitch_memo = None
         return summary
 
     # -- internals --------------------------------------------------------
+
+    def _load_event(self, event_row_id):
+        # Deep copies out: stitching enriches the event in place and an
+        # adapter may mutate its payload, neither may leak into the next
+        # destination's copy of the same event.
+        if self._event_memo is None:
+            return self.store.load_event(event_row_id)
+        if event_row_id not in self._event_memo:
+            self._event_memo[event_row_id] = self.store.load_event(event_row_id)
+        return copy.deepcopy(self._event_memo[event_row_id])
+
+    def _load_destination(self, destination_id):
+        # Also saves re-decrypting the destination config per delivery.
+        if self._destination_memo is None:
+            return self.store.load_destination(destination_id)
+        if destination_id not in self._destination_memo:
+            self._destination_memo[destination_id] = \
+                self.store.load_destination(destination_id)
+        return copy.deepcopy(self._destination_memo[destination_id])
+
+    def _stitch(self, tenant_id, event_row_id, event):
+        """Stitch once per (tenant, event) per run; replay the result after.
+
+        Keyed by event, not visitor: a later event from the same visitor
+        still stitches for real, so newly observed match keys persist and
+        enrichment sees the profile the earlier event just updated.
+        """
+        stitcher = getattr(self.store, "stitch_visitor_profile", None)
+        if stitcher is None:
+            return event
+        if self._stitch_memo is None:
+            stitcher(tenant_id, event)
+            return event
+        key = (tenant_id, event_row_id)
+        if key in self._stitch_memo:
+            return copy.deepcopy(self._stitch_memo[key])
+        stitcher(tenant_id, event)
+        # Snapshot before the adapter sees the event, so adapter mutation
+        # of the shared payload cannot pollute the replayed copy.
+        self._stitch_memo[key] = copy.deepcopy(event)
+        return event
 
     def _process(self, row):
         delivery_id = row["id"]
         attempts = int(row.get("attempts") or 1)
 
-        event = self.store.load_event(row["event_row_id"])
+        event = self._load_event(row["event_row_id"])
         if event is None:
             self.store.mark_dead(delivery_id, "event row not found", None)
             return "dead"
 
-        destination = self.store.load_destination(row["destination_id"])
+        destination = self._load_destination(row["destination_id"])
         if destination is None:
             self.store.mark_dead(delivery_id, "destination missing or inactive", None)
             return "dead"
@@ -155,9 +225,7 @@ class Forwarder:
                 delivery_id, "filtered by destination rule")
             return "suppressed"
 
-        stitcher = getattr(self.store, "stitch_visitor_profile", None)
-        if stitcher is not None:
-            stitcher(row["tenant_id"], event)
+        event = self._stitch(row["tenant_id"], row["event_row_id"], event)
 
         mapped_name = _mapped_event_name(
             event.get("name"), dest_config.get("event_map"))
@@ -241,16 +309,25 @@ def instant_forwarding_enabled():
     return instant_forwarding_mode() != "off"
 
 
-def flush_connection_sync(connection, batch=10, debug_logger=None):
+def flush_connection_sync(connection, batch=10, debug_logger=None,
+                          event_row_id=None):
     """Materialise and send one small batch on an already-open DB connection.
 
     Runs inside the request before returning ``204`` so hosts like cPanel
     LiteSpeed/CloudLinux (which freeze daemon threads after a response ends)
     deliver conversions in under a second while browser beacons/fetch remain
     non-blocking. Returns ``True`` if the pass completed without error.
+
+    *event_row_id* is the just-inserted event: materialisation is scoped to
+    it instead of anti-joining all retained history on every request. The
+    cron pass stays global and backfills anything missed.
     """
     try:
-        Forwarder(MySQLStore(connection), batch=batch).run_once()
+        forwarder = Forwarder(MySQLStore(connection), batch=batch)
+        if event_row_id is not None:
+            forwarder.run_once(event_row_id=event_row_id)
+        else:
+            forwarder.run_once()
         return True
     except Exception as exc:
         try:

@@ -138,8 +138,14 @@ def _open_fresh_db():
     )
 
 
-def _schedule_instant_flush(connection=None):
-    """Flush pending deliveries right after commit without failing the 204."""
+def _schedule_instant_flush(connection=None, event_row_id=None):
+    """Flush pending deliveries right after commit without failing the 204.
+
+    *event_row_id* scopes the inline pass's materialisation to the event
+    just inserted. The async path stays global: its single-flight worker
+    coalesces concurrent events, so scoping it to one would strand the
+    others until cron.
+    """
     if application.config.get("TESTING") or hasattr(pymysql.connect, "mock_calls"):
         return False
 
@@ -152,7 +158,8 @@ def _schedule_instant_flush(connection=None):
             _log_traceback()
 
     if mode == "inline" and connection is not None:
-        return flush_connection_sync(connection, batch=10, debug_logger=_on_err)
+        return flush_connection_sync(connection, batch=10, debug_logger=_on_err,
+                                     event_row_id=event_row_id)
 
     return trigger_instant_flush(_open_fresh_db, debug_logger=_on_err)
 
@@ -288,7 +295,7 @@ def hash_client_ip(remote_addr):
 def _insert_event(connection, tenant_id, event_id, name, payload_json,
                   consent_state, client_ip_hash, user_agent, source_origin,
                   client_ip=None, consent_signals=None):
-    """Insert a single event row.
+    """Insert a single event row. Returns the new row id, or None.
 
     Raises pymysql.err.IntegrityError on a duplicate (tenant_id, event_id).
     All other exceptions are reraised.
@@ -313,6 +320,9 @@ def _insert_event(connection, tenant_id, event_id, name, payload_json,
                 consent_signals,
             ),
         )
+        # None (driver without lastrowid) makes the inline flush fall back
+        # to the global materialise, exactly as before.
+        return getattr(cursor, "lastrowid", None) or None
 
 
 #: Consent Mode v2 signal names, and the only values each may take.
@@ -624,7 +634,7 @@ def receive_event():
             consent_state = None
         consent_signals = _parse_consent_signals(body)
 
-        _insert_event(
+        event_row_id = _insert_event(
             connection,
             tenant_id,
             event_id,
@@ -638,7 +648,7 @@ def receive_event():
             consent_signals=consent_signals,
         )
         connection.commit()
-        _schedule_instant_flush(connection)
+        _schedule_instant_flush(connection, event_row_id)
 
     except pymysql.err.IntegrityError:
         # Duplicate (tenant_id, event_id) → treat as success.
@@ -765,7 +775,7 @@ def receive_webhook(provider):
         user_agent = (request.headers.get("User-Agent") or "")[:MAX_USER_AGENT_LEN]
         payload_json = json.dumps(normalised["payload"], separators=(",", ":"))
 
-        _insert_event(
+        event_row_id = _insert_event(
             connection,
             tenant_id,
             normalised["event_id"],
@@ -779,7 +789,7 @@ def receive_webhook(provider):
             consent_signals=None,
         )
         connection.commit()
-        _schedule_instant_flush(connection)
+        _schedule_instant_flush(connection, event_row_id)
     except pymysql.err.IntegrityError:
         pass
     except UnknownWriteKey:
@@ -799,13 +809,22 @@ def receive_webhook(provider):
 @application.get("/sdk.js")
 @application.get("/m/sdk.js")
 def stealth_sdk():
-    """Serve the browser SDK from ad-blocker-resistant first-party paths."""
+    """Serve the browser SDK from ad-blocker-resistant first-party paths.
+
+    The SDK is a static file served verbatim: no per-tenant data is
+    interpolated, so one strong ETag (SHA-256 of the exact bytes) is
+    correct for every caller. Cache-Control is unchanged; the ETag only
+    lets a revalidation after max-age expiry answer 304 with no body
+    instead of resending the whole script.
+    """
     sdk_path = os.path.join(_HERE, "static", "pytracking.js")
-    with open(sdk_path, "r", encoding="utf-8") as handle:
+    with open(sdk_path, "rb") as handle:
         content = handle.read()
     resp = Response(content, mimetype="application/javascript; charset=utf-8")
     resp.headers["Cache-Control"] = "public, max-age=3600"
-    return resp
+    resp.set_etag(hashlib.sha256(content).hexdigest())
+    # Handles If-None-Match (exact, weak, list, and *) for GET/HEAD.
+    return resp.make_conditional(request)
 
 
 def _register_custom_paths():

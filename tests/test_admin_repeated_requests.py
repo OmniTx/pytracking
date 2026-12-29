@@ -129,5 +129,96 @@ class RepeatedRequestTests(unittest.TestCase):
         self.assertEqual(count, 1)
 
 
+class CurrentUserMemoTests(unittest.TestCase):
+    """current_user() is memoised per request, never across requests.
+
+    The guard, the view, audit() and the template context processor each ask
+    for the user, so one page used to run the same find_user query several
+    times. The memo must not outlive the request or a credential change: a
+    deactivated account or changed password has to take effect immediately.
+    """
+
+    def setUp(self):
+        from flask import Flask
+
+        from tracker import admin
+
+        self.admin = admin
+        self.queries = []
+        self.users = {
+            7: {"id": 7, "tenant_id": 1, "email": "a@b.c",
+                "password_hash": "hash-7", "role": "super_admin",
+                "active": 1},
+            9: {"id": 9, "tenant_id": 2, "email": "d@e.f",
+                "password_hash": "hash-9", "role": "tenant_admin",
+                "active": 1},
+        }
+        outer = self
+
+        class _FakeAdminStore:
+            def find_user(self, user_id):
+                outer.queries.append(user_id)
+                user = outer.users.get(user_id)
+                return dict(user) if user else None
+
+        class _FakeStores:
+            admin = _FakeAdminStore()
+
+        patcher = patch.object(admin, "get_stores", lambda: _FakeStores())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.app = Flask(__name__)
+        self.app.secret_key = "s" * 40
+
+    def _request(self, uid=7):
+        from flask import session
+
+        context = self.app.test_request_context("/admin/")
+        context.push()
+        self.addCleanup(context.pop)
+        if uid is not None:
+            session["uid"] = uid
+        return session
+
+    def test_repeated_calls_in_one_request_query_once(self):
+        self._request()
+        users = [self.admin.current_user() for _ in range(4)]
+        self.assertEqual(self.queries, [7])
+        self.assertTrue(all(user["id"] == 7 for user in users))
+        # The profile screens verify against this; it stays selected.
+        self.assertEqual(users[0]["password_hash"], "hash-7")
+
+    def test_next_request_re_reads_the_user(self):
+        # The second context is pushed while the first is still live, so
+        # Flask reuses the same app context (and flask.g): the memo is keyed
+        # by the request environ precisely so this cannot serve stale data.
+        self._request()
+        self.admin.current_user()
+        self.users[7]["active"] = 0  # deactivated between requests
+        session = self._request()
+        self.assertIsNone(self.admin.current_user())
+        self.assertEqual(self.queries, [7, 7])
+        self.assertNotIn("uid", session)
+
+    def test_switching_user_in_one_request_does_not_serve_the_previous(self):
+        session = self._request()
+        self.assertEqual(self.admin.current_user()["id"], 7)
+        session["uid"] = 9
+        self.assertEqual(self.admin.current_user()["id"], 9)
+        session.clear()
+        self.assertIsNone(self.admin.current_user())
+        self.assertEqual(self.queries, [7, 9])
+
+    def test_forgetting_forces_a_re_read_after_a_credential_change(self):
+        self._request()
+        self.admin.current_user()
+        self.users[7]["password_hash"] = "hash-new"
+        # Login/logout/password/profile paths call this before audit().
+        self.admin._forget_current_user()
+        self.assertEqual(
+            self.admin.current_user()["password_hash"], "hash-new")
+        self.assertEqual(self.queries, [7, 7])
+
+
 if __name__ == "__main__":
     unittest.main()

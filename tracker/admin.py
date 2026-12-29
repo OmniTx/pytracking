@@ -94,19 +94,41 @@ def _register_teardown(state):
 
 
 def current_user():
-    """Return the signed-in user, refreshed from the database each request.
+    """Return the signed-in user, read from the database once per request.
 
-    Re-reading means a deactivated account or changed password takes effect
-    immediately rather than at session expiry.
+    The guard, the view, ``audit()`` and the template context processor each
+    ask for the user, so an unmemoised lookup cost several identical queries
+    per page. The memo lives on ``flask.g`` and is keyed by both the
+    request's WSGI environ and the session's user id, so it cannot be served
+    to a later request even if an embedding reuses the app context, nor to a
+    different sign-in within the same request: either change re-reads the
+    row. A deactivated account or changed password therefore still takes
+    effect on the next request rather than at session expiry, and the paths
+    that change credentials or identity
+    mid-request call :func:`_forget_current_user` so nothing stale is served
+    even within that request. ``find_user`` keeps selecting
+    ``password_hash``; the profile screens verify against it.
     """
     user_id = session.get(SK_USER)
     if not user_id:
         return None
+    cached = getattr(g, "admin_current_user", None)
+    if (cached is not None and cached[0] is request.environ
+            and cached[1] == user_id):
+        return cached[2]
     user = get_stores().admin.find_user(user_id)
     if not user or not user["active"]:
+        _forget_current_user()
         session.clear()
         return None
+    # Holding the environ itself, not its id, so a recycled id cannot match.
+    g.admin_current_user = (request.environ, user_id, user)
     return user
+
+
+def _forget_current_user():
+    """Drop this request's memoised user after an identity/credential change."""
+    g.admin_current_user = None
 
 
 def is_super(user):
@@ -258,6 +280,7 @@ def login():
                     stores.admin.set_password(
                         user["id"], auth.hash_password(password))
                 session.clear()
+                _forget_current_user()
                 session[SK_USER] = user["id"]
                 session[SK_CSRF] = auth.new_csrf_token()
                 stores.admin.audit(user["tenant_id"], user, "login.success",
@@ -293,6 +316,7 @@ def logout():
         if user:
             audit("logout")
         session.clear()
+        _forget_current_user()
     return redirect(url_for("admin.login"))
 
 
@@ -337,6 +361,7 @@ def reset_password():
                     error = "Invalid email or recovery key."
                 else:
                     stores.admin.set_password(user["id"], auth.hash_password(password))
+                    _forget_current_user()
                     stores.admin.clear_failures(email)
                     throttle.record(email, ip_hash, True)
                     stores.admin.audit(user["tenant_id"], user, "password.reset",
@@ -377,6 +402,7 @@ def profile():
                     flash("The two passwords do not match.", "error")
                 else:
                     stores.admin.set_password(user["id"], auth.hash_password(new_pw))
+                    _forget_current_user()
                     audit("password.change", "user", user["id"])
                     flash("Password updated.", "success")
             return redirect(url_for("admin.profile", tenant=tenant_id))
@@ -399,6 +425,7 @@ def profile():
             stores.admin.update_profile(
                 user["id"], email, name=name or None, username=username or None
             )
+            _forget_current_user()
             audit("profile.update", "user", user["id"], email)
             flash("Profile saved.", "success")
         except Exception as exc:
@@ -437,6 +464,7 @@ def change_password():
         return redirect(url_for("admin.profile"))
 
     stores.admin.set_password(user["id"], auth.hash_password(new_pw))
+    _forget_current_user()
     audit("password.change", "user", user["id"])
     flash("Password updated.", "success")
     return redirect(url_for("admin.profile"))
@@ -1697,6 +1725,49 @@ def origin_delete(origin_id):
 # ---------------------------------------------------------------------------
 
 
+_DEBUG_LOG_TAIL_BLOCK = 16384
+
+
+def _tail_lines(path, max_lines):
+    """Last ``max_lines`` lines of *path*, reading only from the end.
+
+    Same result as ``open(path, encoding="utf-8",
+    errors="replace").read().splitlines()[-max_lines:]`` for a positive
+    ``max_lines``, without reading the whole file: seek backwards in
+    blocks until the chunk holds more than ``max_lines`` newlines (or
+    the start of the file), then drop the partial first line of the
+    chunk. What remains starts on a line boundary and holds at least
+    ``max_lines`` lines, so ``splitlines()`` on it yields the same tail
+    -- including a final line with no trailing newline, ``\\r\\n`` and
+    other ``splitlines()`` boundaries, and invalid UTF-8 (a newline byte
+    never occurs inside a multi-byte UTF-8 sequence, so decoding the
+    chunk with ``errors="replace"`` matches decoding the whole file).
+    A non-positive ``max_lines`` keeps the old slice semantics
+    (``lines[-0:]`` is every line), which inherently needs the file.
+    """
+    with open(path, "rb") as handle:
+        if max_lines <= 0:
+            return handle.read().decode(
+                "utf-8", "replace").splitlines()[-max_lines:]
+        handle.seek(0, os.SEEK_END)
+        remaining = handle.tell()
+        chunks = []
+        newlines = 0
+        while remaining > 0 and newlines <= max_lines:
+            step = min(_DEBUG_LOG_TAIL_BLOCK, remaining)
+            remaining -= step
+            handle.seek(remaining)
+            chunk = handle.read(step)
+            chunks.append(chunk)
+            newlines += chunk.count(b"\n")
+    data = b"".join(reversed(chunks))
+    if remaining > 0:
+        # Chunk starts mid-line; the partial line is older than the
+        # max_lines complete lines that follow it.
+        data = data.split(b"\n", 1)[1]
+    return data.decode("utf-8", "replace").splitlines()[-max_lines:]
+
+
 def _read_debug_log_tail(max_lines=40):
     from .forwarder import redact
 
@@ -1707,9 +1778,7 @@ def _read_debug_log_tail(max_lines=40):
     if not os.path.isfile(path):
         return []
     try:
-        with open(path, encoding="utf-8", errors="replace") as handle:
-            lines = handle.read().splitlines()
-        return [redact(line) for line in lines[-max_lines:]]
+        return [redact(line) for line in _tail_lines(path, max_lines)]
     except OSError:
         return []
 

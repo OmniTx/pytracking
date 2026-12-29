@@ -40,8 +40,31 @@ class MySQLStore:
 
     # -- queue ------------------------------------------------------------
 
-    def materialise(self, limit):
-        """Create pending deliveries for events that lack one. Idempotent."""
+    def materialise(self, limit, event_row_id=None):
+        """Create pending deliveries for events that lack one. Idempotent.
+
+        With *event_row_id* set (the inline flush right after an insert),
+        only that event is considered, so the anti-join probes its active
+        destinations instead of every retained event. Without it (cron,
+        async flush, admin flush) the scan stays global, which is what
+        backfills anything the inline pass missed.
+
+        Deliberately does not commit: the only caller is
+        ``Forwarder.run_once``, which claims on this same connection
+        immediately after, and the claim's commit covers this insert too.
+        Committing here as well would cost a second round trip (and fsync)
+        per run for no durability gain. If the claim fails, the rollback
+        discards these rows and the next run re-materialises them, which
+        is safe because the insert is idempotent (``INSERT IGNORE`` on the
+        ``(event_row_id, destination_id)`` unique key). A future caller
+        that materialises without a following claim must commit itself.
+        """
+        if event_row_id is not None:
+            scope = "WHERE e.id = %s AND dl.id IS NULL "
+            params = (event_row_id, limit)
+        else:
+            scope = "WHERE dl.id IS NULL "
+            params = (limit,)
         with self.connection.cursor() as cursor:
             cursor.execute(
                 "INSERT IGNORE INTO deliveries "
@@ -52,12 +75,12 @@ class MySQLStore:
                 "  ON d.tenant_id = e.tenant_id AND d.active = 1 "
                 "LEFT JOIN deliveries dl "
                 "  ON dl.event_row_id = e.id AND dl.destination_id = d.id "
-                "WHERE dl.id IS NULL "
-                "LIMIT %s",
-                (limit,),
+                + scope
+                + "LIMIT %s",
+                params,
             )
             inserted = cursor.rowcount
-        self.connection.commit()
+        # No commit here: claim() on this connection commits both. See above.
         return inserted
 
     def claim(self, limit, lock_seconds):
@@ -76,21 +99,34 @@ class MySQLStore:
                 "LIMIT %s",
                 (token, lock_seconds, limit),
             )
-            cursor.execute(
-                "SELECT id, tenant_id, event_row_id, destination_id, attempts "
-                "FROM deliveries WHERE claim_token = %s ORDER BY id",
-                (token,),
-            )
-            rows = [
-                {
-                    "id": row[0],
-                    "tenant_id": row[1],
-                    "event_row_id": row[2],
-                    "destination_id": row[3],
-                    "attempts": row[4],
-                }
-                for row in cursor.fetchall()
-            ]
+            # Skip the SELECT when the UPDATE claimed nothing: an idle run
+            # (the common cron case) then costs one round trip less.
+            # rowcount is changed rows here -- no connection in this
+            # codebase passes CLIENT_FOUND_ROWS, so PyMySQL/MySQL report
+            # rows actually changed, not rows matched. That is exact for
+            # this UPDATE: every matched row necessarily changes, because
+            # attempts always increments and claim_token is a fresh random
+            # token. So rowcount == 0 means no row was claimed, and the
+            # SELECT by that token could only return []. The commit below
+            # still runs either way: it also commits materialise().
+            if cursor.rowcount:
+                cursor.execute(
+                    "SELECT id, tenant_id, event_row_id, destination_id, attempts "
+                    "FROM deliveries WHERE claim_token = %s ORDER BY id",
+                    (token,),
+                )
+                rows = [
+                    {
+                        "id": row[0],
+                        "tenant_id": row[1],
+                        "event_row_id": row[2],
+                        "destination_id": row[3],
+                        "attempts": row[4],
+                    }
+                    for row in cursor.fetchall()
+                ]
+            else:
+                rows = []
         self.connection.commit()
         return token, rows
 
@@ -298,6 +334,15 @@ class MySQLStore:
                     col: user_data.get(payload_key) or stored.get(col)
                     for payload_key, col in fields
                 }
+                if row is not None and all(
+                        (merged[col] or None) == (row[idx] or None)
+                        for idx, (_, col) in enumerate(fields)):
+                    # Nothing new to persist: skip the upsert and its
+                    # commit. last_seen_at alone is not worth a write per
+                    # delivery; it refreshes on the next real change. A
+                    # missing profile row still inserts below, even when
+                    # every field is empty.
+                    return
                 cursor.execute(
                     "INSERT INTO visitor_profiles "
                     "(tenant_id, pt_id, em_hash, ph_hash, external_id, country, region, city, zip, last_seen_at) "
