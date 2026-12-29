@@ -784,13 +784,22 @@ def receive_webhook(provider):
 @application.get("/sdk.js")
 @application.get("/m/sdk.js")
 def stealth_sdk():
-    """Serve the browser SDK from ad-blocker-resistant first-party paths."""
+    """Serve the browser SDK from ad-blocker-resistant first-party paths.
+
+    The SDK is a static file served verbatim: no per-tenant data is
+    interpolated, so one strong ETag (SHA-256 of the exact bytes) is
+    correct for every caller. Cache-Control is unchanged; the ETag only
+    lets a revalidation after max-age expiry answer 304 with no body
+    instead of resending the whole script.
+    """
     sdk_path = os.path.join(_HERE, "static", "pytracking.js")
-    with open(sdk_path, "r", encoding="utf-8") as handle:
+    with open(sdk_path, "rb") as handle:
         content = handle.read()
     resp = Response(content, mimetype="application/javascript; charset=utf-8")
     resp.headers["Cache-Control"] = "public, max-age=3600"
-    return resp
+    resp.set_etag(hashlib.sha256(content).hexdigest())
+    # Handles If-None-Match (exact, weak, list, and *) for GET/HEAD.
+    return resp.make_conditional(request)
 
 
 def _register_custom_paths():
