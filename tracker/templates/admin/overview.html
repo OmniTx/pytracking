@@ -3,7 +3,11 @@
 {% block title %}Overview · pytracking{% endblock %}
 {% block body %}
 <div class="page-head">
-  <h1>Overview</h1>
+  <div>
+    <p class="page-kicker">{{ tenant.slug if tenant else 'All tenants' }} / Overview</p>
+    <h1>Overview</h1>
+    <p class="page-sub">Server-side events, deduplicated across browser and server.</p>
+  </div>
   <div class="actions">
     <a class="btn btn-ghost" href="{{ url_for('admin.debug', tenant=tenant.id if tenant else None) }}">Debugger</a>
     <a class="btn" href="{{ url_for('admin.destinations', tenant=tenant.id if tenant else None) }}">Destinations</a>

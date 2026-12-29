@@ -374,11 +374,11 @@ class AdminUiUxTests(unittest.TestCase):
             os.path.abspath(__file__))), "static", "admin.css")
         with open(css_path, encoding="utf-8") as handle:
             css = handle.read()
-        for needle in ("--mono:", "--radius-sm:", "--accent-text:#4753b8",
-                       "--accent-text:#a5b0ff", ".btn:disabled",
+        for needle in ("--mono:", "--radius-sm:", "--accent: #cdff32",
+                       "--accent-text: #3f6212", "--accent-text: #cdff32", ".btn:disabled",
                        ".pill-suppressed", ".key-reveal",
                        ":focus-visible", ".notice-success",
-                       "color-scheme:dark"):
+                       "color-scheme: dark"):
             self.assertIn(needle, css)
 
 
