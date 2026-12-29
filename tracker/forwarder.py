@@ -114,19 +114,29 @@ class Forwarder:
         self._destination_memo = None
         self._stitch_memo = None
 
-    def run_once(self, event_row_id=None):
+    def run_once(self, event_row_id=None, tenant_id=None):
         """Materialise, claim and process one batch. Returns a summary dict.
 
         *event_row_id* scopes materialisation to the just-inserted event
         (inline flush); claiming due deliveries stays global either way.
         Without it, materialisation is global (cron backfill).
+        *tenant_id* scopes both materialisation and claiming to one
+        tenant (a tenant-scoped admin flush), so the summary counts
+        describe that tenant only. Scope kwargs are passed only when
+        set, keeping older store doubles working on the global path.
         """
+        materialise_kwargs = {}
         if event_row_id is not None:
-            materialised = self.store.materialise(
-                self.batch, event_row_id=event_row_id)
+            materialise_kwargs["event_row_id"] = event_row_id
+        if tenant_id is not None:
+            materialise_kwargs["tenant_id"] = tenant_id
+        materialised = self.store.materialise(
+            self.batch, **materialise_kwargs)
+        if tenant_id is not None:
+            token, rows = self.store.claim(
+                self.batch, self.lock_seconds, tenant_id=tenant_id)
         else:
-            materialised = self.store.materialise(self.batch)
-        token, rows = self.store.claim(self.batch, self.lock_seconds)
+            token, rows = self.store.claim(self.batch, self.lock_seconds)
         summary = {
             "materialised": materialised,
             "claimed": len(rows),

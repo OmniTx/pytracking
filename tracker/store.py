@@ -40,14 +40,16 @@ class MySQLStore:
 
     # -- queue ------------------------------------------------------------
 
-    def materialise(self, limit, event_row_id=None):
+    def materialise(self, limit, event_row_id=None, tenant_id=None):
         """Create pending deliveries for events that lack one. Idempotent.
 
         With *event_row_id* set (the inline flush right after an insert),
         only that event is considered, so the anti-join probes its active
         destinations instead of every retained event. Without it (cron,
         async flush, admin flush) the scan stays global, which is what
-        backfills anything the inline pass missed.
+        backfills anything the inline pass missed. With *tenant_id* set
+        (a tenant-scoped admin flush) only that tenant's events are
+        considered. Events of a disabled tenant never materialise.
 
         Deliberately does not commit: the only caller is
         ``Forwarder.run_once``, which claims on this same connection
@@ -59,18 +61,24 @@ class MySQLStore:
         ``(event_row_id, destination_id)`` unique key). A future caller
         that materialises without a following claim must commit itself.
         """
+        conditions = ["dl.id IS NULL"]
+        params = []
         if event_row_id is not None:
-            scope = "WHERE e.id = %s AND dl.id IS NULL "
-            params = (event_row_id, limit)
-        else:
-            scope = "WHERE dl.id IS NULL "
-            params = (limit,)
+            conditions.append("e.id = %s")
+            params.append(event_row_id)
+        if tenant_id is not None:
+            conditions.append("e.tenant_id = %s")
+            params.append(tenant_id)
+        scope = "WHERE " + " AND ".join(conditions) + " "
+        params = tuple(params) + (limit,)
         with self.connection.cursor() as cursor:
             cursor.execute(
                 "INSERT IGNORE INTO deliveries "
                 "(tenant_id, event_row_id, destination_id, status, next_attempt_at) "
                 "SELECT e.tenant_id, e.id, d.id, 'pending', NOW() "
                 "FROM events e "
+                "JOIN tenants t "
+                "  ON t.id = e.tenant_id AND t.status = 'active' "
                 "JOIN destinations d "
                 "  ON d.tenant_id = e.tenant_id AND d.active = 1 "
                 "LEFT JOIN deliveries dl "
@@ -83,9 +91,21 @@ class MySQLStore:
         # No commit here: claim() on this connection commits both. See above.
         return inserted
 
-    def claim(self, limit, lock_seconds):
-        """Take up to *limit* due deliveries. Returns ``(token, rows)``."""
+    def claim(self, limit, lock_seconds, tenant_id=None):
+        """Take up to *limit* due deliveries. Returns ``(token, rows)``.
+
+        With *tenant_id* set only that tenant's deliveries are claimed
+        (a tenant-scoped admin flush). Deliveries of a disabled tenant
+        are never claimed, so disabling a tenant also stops its queued
+        sends; the IN subquery keeps this a single-table UPDATE, which
+        is what allows ORDER BY/LIMIT.
+        """
         token = secrets.token_hex(16)
+        tenant_clause = "  AND tenant_id = %s " if tenant_id is not None else ""
+        params = (token, lock_seconds)
+        if tenant_id is not None:
+            params += (tenant_id,)
+        params += (limit,)
         with self.connection.cursor() as cursor:
             cursor.execute(
                 "UPDATE deliveries "
@@ -95,9 +115,12 @@ class MySQLStore:
                 "WHERE status IN ('pending', 'processing') "
                 "  AND next_attempt_at <= NOW() "
                 "  AND (locked_until IS NULL OR locked_until < NOW()) "
-                "ORDER BY next_attempt_at, id "
+                "  AND tenant_id IN "
+                "      (SELECT id FROM tenants WHERE status = 'active') "
+                + tenant_clause
+                + "ORDER BY next_attempt_at, id "
                 "LIMIT %s",
-                (token, lock_seconds, limit),
+                params,
             )
             # Skip the SELECT when the UPDATE claimed nothing: an idle run
             # (the common cron case) then costs one round trip less.

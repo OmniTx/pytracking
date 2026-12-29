@@ -344,6 +344,8 @@ class MaterialiseScopeTests(unittest.TestCase):
 
         db = sqlite3.connect(":memory:")
         db.executescript(
+            "CREATE TABLE tenants (id INTEGER PRIMARY KEY, status TEXT);"
+            "INSERT INTO tenants VALUES (1, 'active');"
             "CREATE TABLE events (id INTEGER PRIMARY KEY, tenant_id INTEGER);"
             "CREATE TABLE destinations (id INTEGER PRIMARY KEY,"
             " tenant_id INTEGER, active INTEGER);"
