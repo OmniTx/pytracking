@@ -229,8 +229,8 @@ Cloudflare Google Tag Gateway, and **CTX Feed → Meta Catalog** instructions.
 
 ## Admin UI
 
-Served at `/admin` with a modern SaaS UI (neutral/indigo, light/dark theme
-toggle, rounded cards) covering Overview, Events, Deliveries, Destinations,
+Served at `/admin` with a modern SaaS UI (monochrome graphite with acid-lime
+accents, light/dark theme toggle, sharp 2px corners, mono labels) covering Overview, Events, Deliveries, Destinations,
 Sources & SDK, Tenants, Users, Debugger, System, Landing, Audit, and Profile. The public
 landing page at `/` uses the same visual language. On a fresh install it redirects to a setup wizard that
 creates the first tenant, its write key and allowed origin, and a `super_admin`
@@ -268,12 +268,25 @@ sends to each active destination, retries transient failures with exponential
 backoff, and dead-letters after the attempt limit.
 
 `purge.py` deletes delivered history older than `PYTRACKING_RETENTION_DAYS`
-(default `90`) while preserving pending and dead-letter rows:
+(default `90`) while preserving pending and dead-letter rows. Run it once a
+day via cron:
 
 ```sh
 python purge.py --dry-run    # report the window, delete nothing
 python purge.py              # delete one bounded batch
 ```
+
+On cPanel, schedule both with absolute paths and no leading `cd` (`cd` takes
+a directory, so `cd /path/python script.py` fails before Python ever runs):
+
+```cron
+* * * * *  /home/<user>/virtualenv/repositories/pytracking/<ver>/bin/python /home/<user>/repositories/pytracking/forwarder.py >> /home/<user>/repositories/pytracking/forwarder.log 2>&1
+17 3 * * * /home/<user>/virtualenv/repositories/pytracking/<ver>/bin/python /home/<user>/repositories/pytracking/purge.py >> /home/<user>/repositories/pytracking/purge.log 2>&1
+```
+
+Each script self-rotates its cron log at startup: once `forwarder.log` or
+`purge.log` passes 5 MB it is trimmed in place to the last 256 KB tail, so
+the logs stay bounded without external rotation.
 
 ## Adapters
 
