@@ -23,8 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
   learning, `delivered_purchase` once on order Completed as revenue truth.
 - **EMQ identity boost:** persistent `_pt_id` external_id, known email/phone
   hashes after checkout/login, stored `fbclid` passed to server Purchase.
-- **Modern SaaS admin UI and landing page:** neutral/indigo theme, light/dark
-  toggle, all existing features and routes preserved.
+- **Modern SaaS admin UI and landing page:** monochrome graphite theme with
+  acid-lime accents, light/dark toggle, sharp 2px corners, mono labels, all
+  existing features and routes preserved.
+- **Cron log self-rotation:** `forwarder.log` and `purge.log` trim in place
+  once past 5 MB, keeping the last 256 KB tail, so cron logs stay bounded
+  without external rotation.
 - **GTM starter container:** GA4 config/event tags, `pt_begin_checkout`
   trigger, ecommerce dataLayer variables (`G-XXXX` placeholder).
 - **Documentation site:** searchable self-contained `docs/index.html`.
