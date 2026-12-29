@@ -1725,6 +1725,49 @@ def origin_delete(origin_id):
 # ---------------------------------------------------------------------------
 
 
+_DEBUG_LOG_TAIL_BLOCK = 16384
+
+
+def _tail_lines(path, max_lines):
+    """Last ``max_lines`` lines of *path*, reading only from the end.
+
+    Same result as ``open(path, encoding="utf-8",
+    errors="replace").read().splitlines()[-max_lines:]`` for a positive
+    ``max_lines``, without reading the whole file: seek backwards in
+    blocks until the chunk holds more than ``max_lines`` newlines (or
+    the start of the file), then drop the partial first line of the
+    chunk. What remains starts on a line boundary and holds at least
+    ``max_lines`` lines, so ``splitlines()`` on it yields the same tail
+    -- including a final line with no trailing newline, ``\\r\\n`` and
+    other ``splitlines()`` boundaries, and invalid UTF-8 (a newline byte
+    never occurs inside a multi-byte UTF-8 sequence, so decoding the
+    chunk with ``errors="replace"`` matches decoding the whole file).
+    A non-positive ``max_lines`` keeps the old slice semantics
+    (``lines[-0:]`` is every line), which inherently needs the file.
+    """
+    with open(path, "rb") as handle:
+        if max_lines <= 0:
+            return handle.read().decode(
+                "utf-8", "replace").splitlines()[-max_lines:]
+        handle.seek(0, os.SEEK_END)
+        remaining = handle.tell()
+        chunks = []
+        newlines = 0
+        while remaining > 0 and newlines <= max_lines:
+            step = min(_DEBUG_LOG_TAIL_BLOCK, remaining)
+            remaining -= step
+            handle.seek(remaining)
+            chunk = handle.read(step)
+            chunks.append(chunk)
+            newlines += chunk.count(b"\n")
+    data = b"".join(reversed(chunks))
+    if remaining > 0:
+        # Chunk starts mid-line; the partial line is older than the
+        # max_lines complete lines that follow it.
+        data = data.split(b"\n", 1)[1]
+    return data.decode("utf-8", "replace").splitlines()[-max_lines:]
+
+
 def _read_debug_log_tail(max_lines=40):
     from .forwarder import redact
 
@@ -1735,9 +1778,7 @@ def _read_debug_log_tail(max_lines=40):
     if not os.path.isfile(path):
         return []
     try:
-        with open(path, encoding="utf-8", errors="replace") as handle:
-            lines = handle.read().splitlines()
-        return [redact(line) for line in lines[-max_lines:]]
+        return [redact(line) for line in _tail_lines(path, max_lines)]
     except OSError:
         return []
 
