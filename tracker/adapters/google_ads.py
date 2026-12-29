@@ -25,6 +25,7 @@ import urllib.parse
 
 from .base import (
     DEAD,
+    MAX_RESPONSE_BYTES,
     Adapter,
     click_id,
     consent_denied,
@@ -105,7 +106,7 @@ class GoogleAdsAdapter(Adapter):
         }).encode("utf-8")
         request = urllib.request.Request(TOKEN_URL, data=data, method="POST")
         with urllib.request.urlopen(request, timeout=self.timeout) as response:
-            parsed = json.loads(response.read().decode("utf-8"))
+            parsed = json.loads(response.read(MAX_RESPONSE_BYTES).decode("utf-8"))
         token = parsed.get("access_token")
         if not token:
             raise RuntimeError("google token response had no access_token")

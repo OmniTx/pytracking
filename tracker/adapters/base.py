@@ -30,6 +30,11 @@ SUPPRESSED = "suppressed"
 # errors. Everything else in the 4xx range is a permanent request problem.
 RETRYABLE_STATUSES = frozenset([408, 425, 429])
 
+#: Provider responses are small JSON acknowledgements or error bodies; the
+#: body is only kept for classification/logging. Cap reads so a broken or
+#: hostile endpoint cannot make us buffer an unbounded response.
+MAX_RESPONSE_BYTES = 64 * 1024
+
 
 def post_json(url, payload, headers=None, timeout=10):
     """POST *payload* as JSON and return ``(status_code, body_text)``.
@@ -38,7 +43,7 @@ def post_json(url, payload, headers=None, timeout=10):
     classified. Transport failures (DNS, TLS, timeout) propagate and the
     forwarder treats them as retryable.
     """
-    data = json.dumps(payload).encode("utf-8")
+    data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     request = urllib.request.Request(
         url,
         data=data,
@@ -49,9 +54,9 @@ def post_json(url, payload, headers=None, timeout=10):
         request.add_header(key, value)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            return response.status, response.read().decode("utf-8", "replace")
+            return response.status, response.read(MAX_RESPONSE_BYTES).decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
-        return exc.code, exc.read().decode("utf-8", "replace")
+        return exc.code, exc.read(MAX_RESPONSE_BYTES).decode("utf-8", "replace")
 
 
 class Adapter:

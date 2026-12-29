@@ -24,6 +24,7 @@ import urllib.request
 from urllib.parse import urlparse
 
 from .base import (
+    MAX_RESPONSE_BYTES,
     Adapter,
     click_id,
     client_ip,
@@ -213,7 +214,7 @@ class ServerTemplateAdapter(Adapter):
     def send(self, payload):
         url = _validate_endpoint_url(self.endpoint_url)
         headers = self._build_headers()
-        data = json.dumps(payload).encode("utf-8")
+        data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         request = urllib.request.Request(
             url,
             data=data,
@@ -222,6 +223,6 @@ class ServerTemplateAdapter(Adapter):
         )
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                return response.status, response.read().decode("utf-8", "replace")
+                return response.status, response.read(MAX_RESPONSE_BYTES).decode("utf-8", "replace")
         except urllib.error.HTTPError as exc:
-            return exc.code, exc.read().decode("utf-8", "replace")
+            return exc.code, exc.read(MAX_RESPONSE_BYTES).decode("utf-8", "replace")

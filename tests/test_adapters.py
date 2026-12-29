@@ -17,8 +17,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from tracker import geo
 from tracker.adapters import get_adapter, registered_types
-from tracker.adapters.base import DEAD, RETRY, SUCCESS
+from tracker.adapters.base import DEAD, MAX_RESPONSE_BYTES, RETRY, SUCCESS, post_json
 from tracker.adapters.ga4 import GA4Adapter
 from tracker.adapters.meta import MetaAdapter
 from tracker.adapters.tiktok import TikTokAdapter
@@ -341,6 +342,97 @@ class ServerTemplateAdapterTests(unittest.TestCase):
         })
         ev = make_event(consent_signals={"ad_user_data": "denied"})
         self.assertIsNone(adapter.map(ev))
+
+
+class _FakeResponse:
+    """Minimal urlopen response recording the read size it was asked for."""
+
+    def __init__(self, body):
+        self._body = body
+        self.read_amount = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, amount=-1):
+        self.read_amount = amount
+        return self._body if amount is None or amount < 0 else self._body[:amount]
+
+
+class AdapterIoTrimTests(unittest.TestCase):
+    def test_post_json_uses_compact_separators(self):
+        payload = {"event": "purchase", "value": 49.99, "items": [{"id": "SKU1", "qty": 2}]}
+        with HTTPServerFixture('{"ok":true}', 200) as server:
+            status, _body = post_json(server.url, payload)
+            self.assertEqual(status, 200)
+            self.assertEqual(
+                server.server.last_body,
+                json.dumps(payload, separators=(",", ":")).encode("utf-8"),
+            )
+
+    def test_post_json_caps_success_response_read(self):
+        with HTTPServerFixture("x" * (200 * 1024), 200) as server:
+            status, body = post_json(server.url, {"a": 1})
+            self.assertEqual(status, 200)
+            self.assertEqual(len(body), MAX_RESPONSE_BYTES)
+
+    def test_post_json_caps_http_error_response_read(self):
+        with HTTPServerFixture("x" * (200 * 1024), 500) as server:
+            status, body = post_json(server.url, {"a": 1})
+            self.assertEqual(status, 500)
+            self.assertEqual(len(body), MAX_RESPONSE_BYTES)
+
+    def test_server_template_compact_and_capped(self):
+        adapter = get_adapter("server_template")({"method": "POST"})
+        payload = {"event": "purchase", "value": 49.99, "items": [{"id": "SKU1"}]}
+        with HTTPServerFixture("x" * (200 * 1024), 200) as server:
+            adapter.endpoint_url = server.url
+            status, body = adapter.send(payload)
+            self.assertEqual(status, 200)
+            self.assertEqual(len(body), MAX_RESPONSE_BYTES)
+            self.assertEqual(
+                server.server.last_body,
+                json.dumps(payload, separators=(",", ":")).encode("utf-8"),
+            )
+
+    def test_google_ads_token_read_is_capped(self):
+        adapter = get_adapter("google_ads")({
+            "developer_token": "dev", "client_id": "cid",
+            "client_secret": "secret", "refresh_token": "refresh",
+            "customer_id": "1234567890",
+            "conversion_action": "customers/1234567890/conversionActions/987",
+        })
+        fake = _FakeResponse(b'{"access_token": "tok-1"}')
+        with patch("urllib.request.urlopen", return_value=fake):
+            self.assertEqual(adapter._access_token(), "tok-1")
+        self.assertEqual(fake.read_amount, MAX_RESPONSE_BYTES)
+
+    def test_geo_lookup_read_is_capped(self):
+        geo._CACHE.clear()
+        fake = _FakeResponse(json.dumps(
+            {"success": True, "country_code": "BD", "country": "Bangladesh",
+             "region": "Dhaka", "city": "Dhaka", "connection": {"isp": "Example ISP"}}
+        ).encode("utf-8"))
+        with patch.object(geo.urllib.request, "urlopen", return_value=fake):
+            result = geo.lookup_ip_geo("103.121.45.67")
+        self.assertEqual(result.get("country"), "bd")
+        self.assertEqual(fake.read_amount, MAX_RESPONSE_BYTES)
+        geo._CACHE.clear()
+
+    def test_geo_negative_cache_ttl_is_30_minutes(self):
+        self.assertEqual(geo._FAIL_TTL, 1800)
+        geo._CACHE.clear()
+        with patch.object(
+            geo.urllib.request, "urlopen", side_effect=OSError("boom")
+        ) as mock_open:
+            self.assertEqual(geo.lookup_ip_geo("103.121.45.68"), {})
+            # Second lookup is served from the negative cache, no new request.
+            self.assertEqual(geo.lookup_ip_geo("103.121.45.68"), {})
+            self.assertEqual(mock_open.call_count, 1)
+        geo._CACHE.clear()
 
 
 class GA4SessionStitchingTests(unittest.TestCase):

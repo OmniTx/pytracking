@@ -20,7 +20,11 @@ _CACHE = OrderedDict()
 _CACHE_LOCK = threading.Lock()
 _CACHE_MAX = 1024
 _CACHE_TTL = 3600 * 6
-_FAIL_TTL = 120
+# Negative results are cached for 30 minutes: a failed lookup is almost
+# always a transient provider/network problem, and retrying every 2 minutes
+# per IP just adds latency to event intake for no fresher answer.
+_FAIL_TTL = 1800
+_MAX_RESPONSE_BYTES = 64 * 1024
 
 
 def enabled():
@@ -65,7 +69,7 @@ def lookup_ip_geo(ip_str, timeout=1.5):
             url, headers={"Accept": "application/json", "User-Agent": "pytracking/1.0"}
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", "replace")
+            raw = resp.read(_MAX_RESPONSE_BYTES).decode("utf-8", "replace")
         parsed = json.loads(raw)
         if isinstance(parsed, dict) and parsed.get("success") is not False:
             cc = str(parsed.get("country_code") or "").strip().lower()
