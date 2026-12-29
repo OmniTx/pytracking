@@ -87,7 +87,8 @@ reachable only with valid credentials you already hold.
 - [ ] `SELECT id FROM destinations WHERE config_enc IS NULL;` returns nothing.
 - [ ] Write keys are random and never shared between tenants.
 - [ ] Cron runs both `forwarder.py` and `purge.py`.
-- [ ] Logs rotated (`forwarder.log`, `purge.log`, `pytracking-debug.log`).
+- [ ] Logs rotated (`forwarder.log` and `purge.log` self-trim past 5 MB;
+  `pytracking-debug.log` still needs external rotation).
 - [ ] HTTPS enforced (`PYTRACKING_INSECURE_COOKIES` unset).
 - [ ] Database and `PYTRACKING_SECRET_KEY` backed up together.
 - [ ] `PYTRACKING_COOKIE_DOMAIN` set if using a multi-part TLD (e.g. `.co.uk`).

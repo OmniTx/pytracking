@@ -29,6 +29,7 @@ from tracker.retention import (  # noqa: E402
     Purge,
     retention_days,
 )
+from tracker.logrotate import rotate_own_log  # noqa: E402
 from tracker.store import MySQLStore  # noqa: E402
 
 load_env()
@@ -71,6 +72,7 @@ def main(argv=None):
         print("dry run: nothing deleted")
         return 0
 
+    rotate_own_log(__file__, "purge.log")
     connection = connect()
     try:
         summary = Purge(MySQLStore(connection), days=days,

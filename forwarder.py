@@ -27,6 +27,7 @@ from tracker.forwarder import (  # noqa: E402
     DEFAULT_MAX_DELAY,
     Forwarder,
 )
+from tracker.logrotate import rotate_own_log  # noqa: E402
 from tracker.store import MySQLStore  # noqa: E402
 
 load_env()
@@ -62,6 +63,7 @@ def connect():
 
 
 def main(argv=None):
+    rotate_own_log(__file__, "forwarder.log")
     args = parse_args(argv)
     connection = connect()
     try:
