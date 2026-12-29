@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 
 ### Added
 
+- **Tenant provisioning and user management:** super-only Tenants screen
+  (list with destination/user counts, create with validated unique slug and
+  optional first origin plus a browser+server key pair shown once, rename,
+  disable/enable with confirmation; no tenant delete) and a Users screen
+  (tenant admins manage their own tenant, super admins any tenant or the
+  super-admin accounts; create, deactivate/reactivate with self/last-super
+  lockout guards, admin password reset). Destination delete with
+  confirmation, and destination creation now requires the provider
+  identifier and credential instead of saving empty destinations.
+
 - **COD hybrid `delivered_purchase`:** `purchase` at order placement for ad
   learning, `delivered_purchase` once on order Completed as revenue truth.
 - **EMQ identity boost:** persistent `_pt_id` external_id, known email/phone
@@ -21,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 
 ### Fixed
 
+- **Key tray tenant scoping and header masking:** newly created/revealed
+  keys render only on their own tenant's settings page (labelled by slug),
+  and literal `headers_json` values are masked in destination list/form
+  display, with masked submits preserving the stored headers.
 - **Duplicate browser Purchase on reload:** server-side once-only order-meta
   guard; verified in Meta Test Events (Browser Processed, Server
   Deduplicated, reloads PageView only).

@@ -157,7 +157,7 @@ CONTRIBUTING.md         How to contribute
 | `POST /api/v2/wh/<provider>` | Signed webhook receiver (`shopify`, `woocommerce`, `stripe`, `generic`) |
 | `GET /healthz` | Health check (`{"ok": true}`) |
 | `GET /` | Customizable public landing page (editable in Admin → Landing; hides internal details) |
-| `GET /admin` | Admin console (Overview + EMQ, Events, Deliveries, Destinations, Sources & SDK + WooCommerce/GTM export, Debugger, System Health, Landing, Audit, Profile) |
+| `GET /admin` | Admin console (Overview + EMQ, Events, Deliveries, Destinations, Sources & SDK + WooCommerce/GTM export, Tenants (super admin), Users, Debugger, System Health, Landing, Audit, Profile) |
 | `GET /static/pytracking.js` | Browser SDK (also served at `/m/sdk.js` and `/sdk.js`) |
 | `GET /static/test.html` | Interactive SDK test page |
 | `GET /diag/no-content` | Confirms host proxy accepts framed `204` responses |
@@ -231,17 +231,23 @@ Cloudflare Google Tag Gateway, and **CTX Feed → Meta Catalog** instructions.
 
 Served at `/admin` with a modern SaaS UI (neutral/indigo, light/dark theme
 toggle, rounded cards) covering Overview, Events, Deliveries, Destinations,
-Sources & SDK, Debugger, System, Landing, Audit, and Profile. The public
+Sources & SDK, Tenants, Users, Debugger, System, Landing, Audit, and Profile. The public
 landing page at `/` uses the same visual language. On a fresh install it redirects to a setup wizard that
 creates the first tenant, its write key and allowed origin, and a `super_admin`
 account.
 
-- Users are scoped to a tenant; `super_admin` accounts span tenants.
+- Users are scoped to a tenant; `super_admin` accounts span tenants. Super
+  admins provision tenants (name, slug, optional first origin, browser+server
+  key pair shown once) and can rename or disable/enable them; tenants are
+  never deleted from the UI. Tenant admins manage their own tenant's users
+  (create, deactivate/reactivate, password reset); viewers are read-only.
 - Passwords use argon2id; every state-changing form carries a CSRF token.
 - Sign-in is throttled per email and per hashed client IP.
 - Event hashes are masked in the UI; provider tokens are stored encrypted and
   displayed only as `set`.
-- Destinations can be tested with a synthetic event directly from the UI.
+- Destinations can be tested with a synthetic event directly from the UI,
+  and deleted with confirmation. Creating one requires its provider
+  identifier and credential, so empty destinations cannot be saved.
 
 Losing `PYTRACKING_SECRET_KEY` makes stored provider credentials unreadable
 (the forwarder dead-letters deliveries rather than crashing, and tokens must

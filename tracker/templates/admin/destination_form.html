@@ -48,14 +48,31 @@
     <p class="hint">Available tokens: <code>{{ '{{event_name}}' }}</code>, <code>{{ '{{event_id}}' }}</code>, <code>{{ '{{event_time}}' }}</code>, <code>{{ '{{value}}' }}</code>, <code>{{ '{{currency}}' }}</code>, <code>{{ '{{order_id}}' }}</code>, <code>{{ '{{items}}' }}</code>, <code>{{ '{{user_data}}' }}</code>, <code>{{ '{{custom_data}}' }}</code>, <code>{{ '{{client_ip}}' }}</code>, <code>{{ '{{user_agent}}' }}</code>, <code>{{ '{{page_url}}' }}</code>, <code>{{ '{{client_id}}' }}</code>, <code>{{ '{{fbp}}' }}</code>, <code>{{ '{{fbc}}' }}</code>, <code>{{ '{{gclid}}' }}</code>, <code>{{ '{{ttclid}}' }}</code>, <code>{{ '{{em}}' }}</code>, <code>{{ '{{ph}}' }}</code>, <code>{{ '{{country}}' }}</code>, <code>{{ '{{city}}' }}</code>.</p>
     {% endif %}
 
+    {% if dest.type == 'server_template' %}
+    <p class="hint">Custom header values are masked above and never shown literally. Leave a masked value as-is to keep the stored header, replace the JSON to change headers, or clear the field to remove all custom headers.</p>
+    {% endif %}
+
     {% for skey, slabel in secret_fields %}
-    <label for="{{ skey }}">{{ slabel }} <span class="muted">{% if skey in dest.redacted %}(already set — leave blank to keep existing){% else %}(optional){% endif %}</span></label>
+    <label for="{{ skey }}">{{ slabel }} <span class="muted">{% if skey in dest.redacted %}(already set — leave blank to keep existing){% elif dest.type == 'server_template' %}(optional){% else %}(not set — enter to set){% endif %}</span></label>
     <input id="{{ skey }}" name="{{ skey }}" type="password" autocomplete="off">
     {% endfor %}
 
-    <button class="btn" type="submit">Save changes</button>
+    {% if user.role != 'viewer' %}<button class="btn" type="submit">Save changes</button>{% endif %}
   </form>
 </div>
+
+{% if user.role != 'viewer' %}
+<div class="panel" style="max-width:42rem">
+  <h2>Delete destination</h2>
+  <p class="hint">Deleting <strong>{{ dest.name }}</strong> ({{ dest.type }}) stops events being sent there and removes its delivery history. This cannot be undone. Pause it from the list instead if you may need it again.</p>
+  <form method="post" action="{{ url_for('admin.destination_delete', destination_id=dest.id) }}"
+        onsubmit="return confirm({{ ('Delete destination ' ~ dest.name ~ ' (' ~ dest.type ~ ')? Its delivery history will be removed. This cannot be undone.')|tojson }});">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if tenant %}<input type="hidden" name="tenant" value="{{ tenant.id }}">{% endif %}
+    <button class="btn btn-danger" type="submit">Delete {{ dest.name }}</button>
+  </form>
+</div>
+{% endif %}
 
 {% if dest.type == 'server_template' %}
 <script>

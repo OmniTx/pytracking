@@ -15,6 +15,7 @@ Safety rules enforced here, not in templates:
 
 import functools
 import os
+import re
 
 import pymysql
 from flask import (Blueprint, flash, g, redirect, render_template,
@@ -485,12 +486,10 @@ def profile():
         if not email or "@" not in email:
             flash("Enter a valid email address.", "error")
             return redirect(url_for("admin.profile", tenant=tenant_id))
-        if username:
-            if len(username) < 2 or len(username) > 64 or not all(
-                ch.isalnum() or ch in "._-" for ch in username
-            ):
-                flash("Username must be 2–64 characters (letters, digits, ., _, -).", "error")
-                return redirect(url_for("admin.profile", tenant=tenant_id))
+        problem = _username_problem(username)
+        if problem:
+            flash(problem, "error")
+            return redirect(url_for("admin.profile", tenant=tenant_id))
 
         try:
             stores.admin.update_profile(
@@ -735,6 +734,42 @@ def _tenant_record(tenant_id):
     if tenant_id is None:
         return None
     return get_stores().tenants.get_tenant(tenant_id)
+
+
+def _valid_origin(origin):
+    """Exact origin: scheme, host and optional port, nothing else.
+
+    A path, query or trailing slash can never equal a browser ``Origin``
+    header, so accepting one would silently reject every browser event.
+    """
+    if not origin or " " in origin:
+        return False
+    from urllib.parse import urlparse
+
+    parsed = urlparse(origin)
+    return (parsed.scheme in ("http", "https") and bool(parsed.netloc)
+            and not parsed.path and not parsed.query and not parsed.fragment
+            and not parsed.username and not parsed.password)
+
+
+_SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
+
+
+def _slug_problem(slug):
+    """Return a message when *slug* is not a usable tenant slug."""
+    if not slug:
+        return "Enter a tenant slug."
+    if len(slug) > 128 or not _SLUG_RE.match(slug):
+        return ("Slug must be lowercase letters, digits and hyphens, "
+                "starting and ending with a letter or digit (max 128).")
+    return None
+
+
+def _username_problem(username):
+    if username and (len(username) < 2 or len(username) > 64 or not all(
+            ch.isalnum() or ch in "._-" for ch in username)):
+        return "Username must be 2–64 characters (letters, digits, ., _, -)."
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -1028,6 +1063,51 @@ DESTINATION_SECRETS = {
     ],
 }
 
+#: Identifier fields a new destination must carry, per type. Creating an
+#: empty destination (the old behaviour for a blank Meta form) only produced
+#: dead deliveries, so creation refuses instead of saving a shell.
+DESTINATION_REQUIRED = {
+    "meta": ["pixel_id"],
+    "ga4": ["measurement_id"],
+    "tiktok": ["pixel_code"],
+    "klaviyo": ["company_id"],
+    "pinterest": ["ad_account_id"],
+    "snap": ["pixel_id"],
+    "linkedin": ["conversion_urn"],
+    "google_ads": ["customer_id", "conversion_action"],
+    "server_template": ["endpoint_url"],
+}
+
+#: Secret fields required on creation. server_template's secret is optional
+#: by design (usable as {{secret}} in headers), so it is not listed.
+DESTINATION_REQUIRED_SECRETS = {
+    dest_type: [key for key, _label in secrets]
+    for dest_type, secrets in DESTINATION_SECRETS.items()
+    if dest_type != "server_template"
+}
+
+
+def _destination_create_problem(dest_type, config):
+    """Return a clear message when a new destination is incomplete."""
+    if dest_type not in DESTINATION_FIELDS:
+        return ("Unknown destination type {0!r}. Pick one of: {1}.".format(
+            dest_type, ", ".join(sorted(DESTINATION_FIELDS))))
+    labels = {key: label for key, label, _hint
+              in DESTINATION_FIELDS.get(dest_type, [])}
+    labels.update({key: label for key, label
+                   in DESTINATION_SECRETS.get(dest_type, [])})
+    missing = [labels.get(key, key)
+               for key in DESTINATION_REQUIRED.get(dest_type, [])
+               if not str(config.get(key) or "").strip()]
+    missing += [labels.get(key, key)
+                for key in DESTINATION_REQUIRED_SECRETS.get(dest_type, [])
+                if not str(config.get(key) or "").strip()]
+    if missing:
+        return ("Destination not added: {0} required for {1}.".format(
+            ", ".join(missing), dest_type))
+    return None
+
+
 #: Config keys that identify a destination. A saved config with none of these
 #: means the stored value could not be read, not that the user meant to clear it.
 _IDENTIFIER_KEYS = ("pixel_id", "measurement_id", "pixel_code", "company_id",
@@ -1053,6 +1133,48 @@ def _validate_server_template_config(tenant_id, config):
     ServerTemplateAdapter(config).map(sample)
 
 
+def _merge_masked_headers(submitted, stored):
+    """Keep stored header values where the form sent the masked placeholder.
+
+    The edit form never renders literal header values (see
+    ``masking.mask_headers_json``), so an unchanged field comes back masked.
+    Substituting the stored value per header name lets other headers be
+    edited in the same submit without wiping the masked ones. A submitted
+    value that is only the placeholder (unparseable stored JSON) also keeps
+    the stored string whole.
+    """
+    import json
+
+    placeholder = masking.MASKED_HEADER_VALUE
+    if not stored:
+        return submitted
+    if submitted.strip() == placeholder:
+        return stored
+    try:
+        new_headers = json.loads(submitted)
+        old_headers = json.loads(stored) if isinstance(stored, str) else stored
+    except (TypeError, ValueError):
+        return submitted
+    if not isinstance(new_headers, dict) or not isinstance(old_headers, dict):
+        return submitted
+    merged = {}
+    for name, value in new_headers.items():
+        if (isinstance(value, str) and placeholder in value
+                and name in old_headers):
+            # The masked rendering of this header round-tripped unchanged,
+            # or the placeholder stands in for the stored literal part.
+            if masking.mask_headers_json(
+                    json.dumps({name: old_headers[name]})) == \
+                    masking.mask_headers_json(json.dumps({name: value})):
+                merged[name] = old_headers[name]
+                continue
+            merged[name] = value.replace(
+                placeholder, str(old_headers[name]), 1)
+        else:
+            merged[name] = value
+    return json.dumps(merged)
+
+
 def _destination_fields(form, existing=None):
     """Build a config dict from the form, keeping an existing credential."""
     mapping = {
@@ -1075,7 +1197,8 @@ def _destination_fields(form, existing=None):
         ],
     }
     _clearable = frozenset([
-        "test_event_code", "debug_mode", "headers_json", "payload_template", "consent_signal",
+        "test_event_code", "debug_mode", "headers_json", "payload_template",
+        "consent_signal", "api_version",
     ])
     dest_type = form.get("type") or (existing or {}).get("type") or "meta"
     config = dict((existing or {}).get("config") or {})
@@ -1084,6 +1207,9 @@ def _destination_fields(form, existing=None):
             continue
         value = (form.get(field) or "").strip()
         if value:
+            if field == "headers_json" and existing:
+                value = _merge_masked_headers(
+                    value, (existing.get("config") or {}).get("headers_json"))
             config[key] = value
         elif field in _clearable:
             # Clearing optional template/test fields removes them cleanly rather
@@ -1139,14 +1265,28 @@ def destination_new():
         flash("Pick a tenant first.", "warning")
         return redirect(url_for("admin.destinations"))
     dest_type, config = _destination_fields(request.form)
+    problem = _destination_create_problem(dest_type, config)
+    if problem:
+        flash(problem, "error")
+        return redirect(url_for("admin.destinations", tenant=tenant_id))
     if dest_type == "server_template":
         try:
             _validate_server_template_config(tenant_id, config)
         except Exception as exc:
             flash("Invalid server template: {0}".format(exc), "error")
             return redirect(url_for("admin.destinations", tenant=tenant_id))
-    get_stores().tenants.save_destination(
-        tenant_id, dest_type, request.form.get("name") or "live", config)
+    try:
+        get_stores().tenants.save_destination(
+            tenant_id, dest_type,
+            (request.form.get("name") or "").strip() or "live", config)
+    except Exception as exc:
+        msg = str(exc)
+        if "Duplicate" in msg or "1062" in msg:
+            flash("A {0} destination with that name already exists for "
+                  "this tenant. Pick another name.".format(dest_type), "error")
+        else:
+            flash("Could not add destination: {0}".format(exc), "error")
+        return redirect(url_for("admin.destinations", tenant=tenant_id))
     audit("destination.create", "destination", None, dest_type, tenant_id=tenant_id)
     flash("Destination added.", "success")
     return redirect(url_for("admin.destinations", tenant=tenant_id))
@@ -1265,6 +1405,33 @@ def destination_toggle(destination_id):
               "active={0}".format(not existing["active"]),
               tenant_id=tenant_id if tenant_id is not None
               else existing.get("tenant_id"))
+    return redirect(url_for("admin.destinations", tenant=tenant_id))
+
+
+@bp.route("/destinations/<int:destination_id>/delete", methods=["POST"])
+@login_required
+@write_required
+def destination_delete(destination_id):
+    """Delete a destination (and, by FK cascade, its delivery history)."""
+    if not require_csrf():
+        flash("Your session expired. Try again.", "error")
+        return redirect(url_for("admin.destinations"))
+    stores = get_stores()
+    tenant_id = _form_tenant(current_user())
+    existing = stores.tenants.get_destination(destination_id, tenant_id)
+    if existing is None:
+        flash("That destination does not exist for this tenant.", "warning")
+        return redirect(url_for("admin.destinations", tenant=tenant_id))
+    audit_tenant = tenant_id if tenant_id is not None else existing.get("tenant_id")
+    deleted = stores.tenants.delete_destination(destination_id, tenant_id)
+    if not deleted:
+        flash("That destination does not exist for this tenant.", "warning")
+        return redirect(url_for("admin.destinations", tenant=tenant_id))
+    audit("destination.delete", "destination", destination_id,
+          "{0} {1}".format(existing["type"], existing["name"]),
+          tenant_id=audit_tenant)
+    flash("Destination {0} ({1}) deleted.".format(
+        existing["name"], existing["type"]), "success")
     return redirect(url_for("admin.destinations", tenant=tenant_id))
 
 
@@ -1508,15 +1675,21 @@ def settings():
         key["masked"] = masking.mask_key(key["write_key"])
     from . import webhooks
 
-    new_keys = list(session.get("new_keys") or [])
-    legacy_key = session.pop("new_key", None)
-    if legacy_key:
-        new_keys.append({
-            "key": legacy_key,
-            "kind": session.pop("new_key_kind", "browser"),
-            "secret": session.pop("new_key_secret", None),
-            "revealed": bool(session.pop("revealed_existing", False)),
-        })
+    # Tray entries are tenant-scoped: a key created or revealed for one
+    # tenant must never render on another tenant's settings page, and a
+    # read-only viewer never sees tray secrets at all. Legacy unscoped
+    # entries (no tenant recorded) cannot be proven to belong here, so
+    # they are dropped rather than shown.
+    session.pop("new_key", None)
+    session.pop("new_key_kind", None)
+    session.pop("new_key_secret", None)
+    session.pop("revealed_existing", None)
+    tray = [item for item in (session.get("new_keys") or [])
+            if item.get("tenant_id") is not None]
+    if tray != list(session.get("new_keys") or []):
+        session["new_keys"] = tray
+    new_keys = [item for item in tray
+                if item.get("tenant_id") == tenant_id] if can_write(user) else []
 
     return render_template(
         "admin/settings.html", keys=keys,
@@ -1527,10 +1700,49 @@ def settings():
 
 
 def _push_key_tray(entry):
-    """Append *entry* to the session's visible key tray without dropping prior keys."""
+    """Append *entry* to the session's visible key tray without dropping prior keys.
+
+    Every entry carries ``tenant_id`` and ``slug`` so the settings screen
+    renders it only for that tenant and labels whose key it is.
+    """
     tray = [item for item in (session.get("new_keys") or []) if item.get("key") != entry.get("key")]
     tray.append(entry)
     session["new_keys"] = tray[-6:]
+
+
+def _tray_entry(tenant_id, slug, key, kind, secret=None, revealed=False):
+    return {"key": key, "kind": kind, "secret": secret,
+            "revealed": revealed, "tenant_id": tenant_id, "slug": slug}
+
+
+def _tenant_slug(stores, tenant_id):
+    record = None
+    get_tenant = getattr(stores.tenants, "get_tenant", None)
+    if get_tenant is not None and tenant_id is not None:
+        record = get_tenant(tenant_id)
+    return record.get("slug") if record else None
+
+
+def _create_key(stores, tenant_id, kind, slug=None):
+    """Create one browser/server key and put it in the scoped tray."""
+    import secrets
+
+    # A server key authenticates by HMAC instead of an Origin header, so it
+    # needs a second secret that the caller signs with.
+    kind = "server" if kind == "server" else "browser"
+    write_key = ("wk_" if kind == "browser" else "sk_") + secrets.token_hex(16)
+    server_secret = secrets.token_hex(32) if kind == "server" else None
+    stores.tenants.add_key(tenant_id, write_key, kind=kind,
+                           server_secret=server_secret)
+    _push_key_tray(_tray_entry(tenant_id, slug, write_key, kind,
+                               secret=server_secret))
+    return write_key
+
+
+def _create_key_pair(stores, tenant_id, slug=None):
+    """Create the browser+server pair a new store needs, tray-scoped."""
+    _create_key(stores, tenant_id, "browser", slug=slug)
+    _create_key(stores, tenant_id, "server", slug=slug)
 
 
 @bp.route("/settings/keys", methods=["POST"])
@@ -1540,35 +1752,22 @@ def key_new():
     if not require_csrf():
         flash("Your session expired. Try again.", "error")
         return redirect(url_for("admin.settings"))
-    import secrets
-
     tenant_id = _form_tenant(current_user())
     if tenant_id is None:
         flash("Pick a tenant first.", "warning")
         return redirect(url_for("admin.overview"))
     req_kind = (request.form.get("kind") or "browser").strip().lower()
     stores = get_stores()
+    slug = _tenant_slug(stores, tenant_id)
 
     if req_kind == "pair":
-        wk = "wk_" + secrets.token_hex(16)
-        sk = "sk_" + secrets.token_hex(16)
-        secret = secrets.token_hex(32)
-        stores.tenants.add_key(tenant_id, wk, kind="browser", server_secret=None)
-        stores.tenants.add_key(tenant_id, sk, kind="server", server_secret=secret)
-        _push_key_tray({"key": wk, "kind": "browser", "secret": None, "revealed": False})
-        _push_key_tray({"key": sk, "kind": "server", "secret": secret, "revealed": False})
+        _create_key_pair(stores, tenant_id, slug=slug)
         audit("key.create", "tenant_key", None, "browser+server pair",
               tenant_id=tenant_id)
         return redirect(url_for("admin.settings", tenant=tenant_id))
 
-    # A server key authenticates by HMAC instead of an Origin header, so it
-    # needs a second secret that the caller signs with.
     kind = "server" if req_kind == "server" else "browser"
-    write_key = ("wk_" if kind == "browser" else "sk_") + secrets.token_hex(16)
-    server_secret = secrets.token_hex(32) if kind == "server" else None
-    stores.tenants.add_key(tenant_id, write_key, kind=kind,
-                           server_secret=server_secret)
-    _push_key_tray({"key": write_key, "kind": kind, "secret": server_secret, "revealed": False})
+    _create_key(stores, tenant_id, kind, slug=slug)
     audit("key.create", "tenant_key", None,
           "{0} key".format(kind), tenant_id=tenant_id)
     return redirect(url_for("admin.settings", tenant=tenant_id))
@@ -1605,12 +1804,9 @@ def key_reveal(key_id):
     if not rows:
         flash("Key not found.", "warning")
         return redirect(url_for("admin.settings", tenant=tenant_id))
-    _push_key_tray({
-        "key": rows[0]["write_key"],
-        "kind": rows[0].get("kind") or "browser",
-        "secret": None,
-        "revealed": True,
-    })
+    _push_key_tray(_tray_entry(
+        tenant_id, _tenant_slug(stores, tenant_id), rows[0]["write_key"],
+        rows[0].get("kind") or "browser", revealed=True))
     audit("key.reveal", "tenant_key", key_id, tenant_id=tenant_id)
     return redirect(url_for("admin.settings", tenant=tenant_id))
 
@@ -1618,12 +1814,17 @@ def key_reveal(key_id):
 @bp.route("/settings/keys/dismiss", methods=["POST"])
 @login_required
 def key_dismiss():
-    """Clear revealed/newly-generated keys from the session banner."""
+    """Clear this tenant's tray entries; other tenants' keys stay pending."""
     if not require_csrf():
         flash("Your session expired. Try again.", "error")
         return redirect(url_for("admin.settings"))
     tenant_id = _form_tenant(current_user())
-    session.pop("new_keys", None)
+    if tenant_id is None:
+        session.pop("new_keys", None)
+    else:
+        session["new_keys"] = [
+            item for item in (session.get("new_keys") or [])
+            if item.get("tenant_id") not in (None, tenant_id)]
     session.pop("new_key", None)
     session.pop("new_key_kind", None)
     session.pop("new_key_secret", None)
@@ -1808,7 +2009,7 @@ def origin_new():
         flash("Pick a tenant first.", "warning")
         return redirect(url_for("admin.overview"))
     origin = (request.form.get("origin") or "").strip()
-    if not origin.startswith(("http://", "https://")) or origin.endswith("/"):
+    if not _valid_origin(origin):
         flash("Use an exact origin like https://shop.example.com — no trailing slash.",
               "error")
         return redirect(url_for("admin.settings", tenant=tenant_id))
@@ -1832,6 +2033,314 @@ def origin_delete(origin_id):
     stores.tenants.delete_origin(origin_id, tenant_id)
     audit("origin.delete", "tenant_origin", origin_id, tenant_id=tenant_id)
     return redirect(url_for("admin.settings", tenant=tenant_id))
+
+
+# ---------------------------------------------------------------------------
+# Tenants (super admin provisioning) and users
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/tenants")
+@super_required
+def tenants():
+    """Super-only tenant list: counts, rename, enable/disable, create."""
+    stores = get_stores()
+    return render_template(
+        "admin/tenants.html", tenants=stores.tenants.list_tenants(),
+        tenant=None)
+
+
+@bp.route("/tenants", methods=["POST"])
+@super_required
+def tenant_new():
+    if not require_csrf():
+        flash("Your session expired. Try again.", "error")
+        return redirect(url_for("admin.tenants"))
+    stores = get_stores()
+    name = (request.form.get("name") or "").strip()[:255]
+    slug = (request.form.get("slug") or "").strip().lower()
+    origin = (request.form.get("origin") or "").strip()
+    if not name:
+        flash("Enter a tenant name.", "error")
+        return redirect(url_for("admin.tenants"))
+    problem = _slug_problem(slug)
+    if problem:
+        flash(problem, "error")
+        return redirect(url_for("admin.tenants"))
+    if origin and not _valid_origin(origin):
+        flash("Use an exact origin like https://shop.example.com — no trailing slash.",
+              "error")
+        return redirect(url_for("admin.tenants"))
+    get_by_slug = getattr(stores.tenants, "get_tenant_by_slug", None)
+    if get_by_slug is not None and get_by_slug(slug) is not None:
+        flash("Slug {0!r} is already taken. Pick another.".format(slug), "error")
+        return redirect(url_for("admin.tenants"))
+    try:
+        tenant_id = stores.tenants.create_tenant(name, slug)
+    except Exception as exc:
+        msg = str(exc)
+        if "Duplicate" in msg or "1062" in msg:
+            flash("Slug {0!r} is already taken. Pick another.".format(slug),
+                  "error")
+        else:
+            flash("Could not create tenant: {0}".format(exc), "error")
+        return redirect(url_for("admin.tenants"))
+    audit("tenant.create", "tenant", tenant_id, slug, tenant_id=tenant_id)
+    if origin:
+        stores.tenants.add_origin(tenant_id, origin)
+    try:
+        _create_key_pair(stores, tenant_id, slug=slug)
+    except Exception as exc:
+        flash("Tenant {0} created, but key creation failed: {1}. "
+              "Create a key pair below.".format(slug, exc), "error")
+        return redirect(url_for("admin.settings", tenant=tenant_id))
+    audit("key.create", "tenant_key", None, "browser+server pair (provisioning)",
+          tenant_id=tenant_id)
+    flash("Tenant {0} ({1}) created. Copy its keys below — the signing "
+          "secret is shown once.".format(name, slug), "success")
+    return redirect(url_for("admin.settings", tenant=tenant_id))
+
+
+@bp.route("/tenants/<int:tenant_id>/rename", methods=["POST"])
+@super_required
+def tenant_rename(tenant_id):
+    if not require_csrf():
+        flash("Your session expired. Try again.", "error")
+        return redirect(url_for("admin.tenants"))
+    stores = get_stores()
+    record = stores.tenants.get_tenant(tenant_id)
+    if record is None:
+        flash("That tenant does not exist.", "warning")
+        return redirect(url_for("admin.tenants"))
+    name = (request.form.get("name") or "").strip()[:255]
+    if not name:
+        flash("Enter a tenant name.", "error")
+        return redirect(url_for("admin.tenants"))
+    stores.tenants.rename_tenant(tenant_id, name)
+    audit("tenant.rename", "tenant", tenant_id,
+          "{0!r} -> {1!r}".format(record.get("name"), name),
+          tenant_id=tenant_id)
+    flash("Tenant renamed to {0}.".format(name), "success")
+    return redirect(url_for("admin.tenants"))
+
+
+@bp.route("/tenants/<int:tenant_id>/status", methods=["POST"])
+@super_required
+def tenant_status(tenant_id):
+    """Disable/enable a tenant. No delete route exists by design."""
+    if not require_csrf():
+        flash("Your session expired. Try again.", "error")
+        return redirect(url_for("admin.tenants"))
+    stores = get_stores()
+    record = stores.tenants.get_tenant(tenant_id)
+    if record is None:
+        flash("That tenant does not exist.", "warning")
+        return redirect(url_for("admin.tenants"))
+    status = (request.form.get("status") or "").strip().lower()
+    if status not in ("active", "disabled"):
+        # A bare toggle post flips the current status.
+        status = "disabled" if record.get("status") == "active" else "active"
+    stores.tenants.set_tenant_status(tenant_id, status)
+    audit("tenant.status", "tenant", tenant_id, status, tenant_id=tenant_id)
+    flash("Tenant {0} {1}.".format(
+        record.get("slug"),
+        "disabled — its users lose access and its events are rejected"
+        if status == "disabled" else "enabled"), "success")
+    return redirect(url_for("admin.tenants"))
+
+
+#: Roles a tenant admin may grant; a super admin may also grant super_admin.
+_TENANT_ROLES = ("tenant_admin", "viewer")
+
+
+def _users_scope(user):
+    """Tenant whose users this request manages, or None for super users.
+
+    A tenant admin is pinned to their own tenant. A super admin picks a
+    tenant with ?tenant=/form tenant; with none picked they manage the
+    super-admin accounts themselves.
+    """
+    if is_super(user):
+        if request.method == "POST":
+            return _form_tenant(user)
+        return _tenant_arg(user)
+    return user["tenant_id"]
+
+
+def _managed_user(user, user_id):
+    """Return the target user when *user* may manage them, else None."""
+    target = get_stores().admin.find_user(user_id)
+    if target is None:
+        return None
+    if is_super(user):
+        return target
+    if target.get("tenant_id") != user["tenant_id"] \
+            or target.get("role") == "super_admin":
+        return None
+    return target
+
+
+def _users_redirect(tenant_id):
+    return redirect(url_for("admin.users", tenant=tenant_id))
+
+
+@bp.route("/users")
+@login_required
+@write_required
+def users():
+    """User management: tenant admins their tenant, supers any tenant
+    (or, with no tenant picked, the super-admin accounts)."""
+    stores = get_stores()
+    user = current_user()
+    tenant_id = _users_scope(user)
+    if is_super(user) and tenant_id is None:
+        rows = [row for row in stores.admin.list_users(None)
+                if row.get("role") == "super_admin"]
+    else:
+        rows = stores.admin.list_users(tenant_id)
+    return render_template(
+        "admin/users.html", users=rows, tenant=_tenant_record(tenant_id),
+        tenants=stores.tenants.list_tenants() if is_super(user) else [])
+
+
+@bp.route("/users", methods=["POST"])
+@login_required
+@write_required
+def user_new():
+    if not require_csrf():
+        flash("Your session expired. Try again.", "error")
+        return redirect(url_for("admin.users"))
+    stores = get_stores()
+    user = current_user()
+    tenant_id = _users_scope(user)
+    email = (request.form.get("email") or "").strip().lower()
+    username = (request.form.get("username") or "").strip().lower()
+    name = (request.form.get("name") or "").strip()[:120]
+    role = (request.form.get("role") or "viewer").strip().lower()
+    password = request.form.get("password") or ""
+    confirm = request.form.get("password_confirm") or ""
+
+    allowed = _TENANT_ROLES + (("super_admin",) if is_super(user) else ())
+    if role not in allowed:
+        flash("You cannot create a user with role {0!r}.".format(role), "error")
+        return _users_redirect(tenant_id)
+    # Super admins are global; tenant roles need a tenant to belong to.
+    target_tenant = None if role == "super_admin" else tenant_id
+    if role != "super_admin" and target_tenant is None:
+        flash("Pick a tenant first, then add its users.", "warning")
+        return _users_redirect(tenant_id)
+    if not email or "@" not in email:
+        flash("Enter a valid email address.", "error")
+        return _users_redirect(tenant_id)
+    problem = _username_problem(username) or auth.password_problem(password)
+    if problem:
+        flash(problem, "error")
+        return _users_redirect(tenant_id)
+    if password != confirm:
+        flash("The two passwords do not match.", "error")
+        return _users_redirect(tenant_id)
+    if stores.admin.find_user_by_email(email) is not None:
+        flash("That email is already in use.", "error")
+        return _users_redirect(tenant_id)
+    if username and any((row.get("username") or "").lower() == username
+                        for row in stores.admin.list_users(None)):
+        flash("That username is already in use.", "error")
+        return _users_redirect(tenant_id)
+    try:
+        try:
+            new_id = stores.admin.create_user(
+                email, auth.hash_password(password), role,
+                tenant_id=target_tenant, username=username or None,
+                name=name or None)
+        except TypeError:
+            # Older store shape without username/name columns.
+            new_id = stores.admin.create_user(
+                email, auth.hash_password(password), role,
+                tenant_id=target_tenant)
+    except Exception as exc:
+        msg = str(exc)
+        if "Duplicate" in msg or "1062" in msg:
+            flash("That email or username is already in use.", "error")
+        else:
+            flash("Could not create user: {0}".format(exc), "error")
+        return _users_redirect(tenant_id)
+    audit("user.create", "user", new_id, "{0} ({1})".format(email, role),
+          tenant_id=target_tenant)
+    flash("User {0} created as {1}.".format(email, role), "success")
+    return _users_redirect(tenant_id)
+
+
+@bp.route("/users/<int:user_id>/toggle", methods=["POST"])
+@login_required
+@write_required
+def user_toggle(user_id):
+    """Deactivate/reactivate, with lockout guards."""
+    if not require_csrf():
+        flash("Your session expired. Try again.", "error")
+        return redirect(url_for("admin.users"))
+    stores = get_stores()
+    user = current_user()
+    tenant_id = _users_scope(user)
+    target = _managed_user(user, user_id)
+    if target is None:
+        flash("That user does not exist for this tenant.", "warning")
+        return _users_redirect(tenant_id)
+    if target["active"]:
+        if target["id"] == user["id"]:
+            flash("You cannot deactivate your own account.", "error")
+            return _users_redirect(tenant_id)
+        if target.get("role") == "super_admin":
+            active_supers = [row for row in stores.admin.list_users(None)
+                             if row.get("role") == "super_admin"
+                             and row.get("active")]
+            if len(active_supers) <= 1:
+                flash("Cannot deactivate the last active super admin.",
+                      "error")
+                return _users_redirect(tenant_id)
+    was_active = bool(target["active"])
+    stores.admin.set_active(user_id, not was_active)
+    audit("user.deactivate" if was_active else "user.reactivate",
+          "user", user_id, target.get("email"),
+          tenant_id=target.get("tenant_id"))
+    flash("User {0} {1}.".format(
+        target.get("email"),
+        "deactivated" if was_active else "reactivated"), "success")
+    return _users_redirect(tenant_id)
+
+
+@bp.route("/users/<int:user_id>/reset-password", methods=["POST"])
+@login_required
+@write_required
+def user_reset_password(user_id):
+    """Admin-set a new password for a managed user (never audited/logged)."""
+    if not require_csrf():
+        flash("Your session expired. Try again.", "error")
+        return redirect(url_for("admin.users"))
+    stores = get_stores()
+    user = current_user()
+    tenant_id = _users_scope(user)
+    target = _managed_user(user, user_id)
+    if target is None:
+        flash("That user does not exist for this tenant.", "warning")
+        return _users_redirect(tenant_id)
+    if target["id"] == user["id"]:
+        flash("Use Profile to change your own password.", "error")
+        return _users_redirect(tenant_id)
+    password = request.form.get("password") or ""
+    confirm = request.form.get("password_confirm") or ""
+    problem = auth.password_problem(password)
+    if problem:
+        flash(problem, "error")
+        return _users_redirect(tenant_id)
+    if password != confirm:
+        flash("The two passwords do not match.", "error")
+        return _users_redirect(tenant_id)
+    stores.admin.set_password(user_id, auth.hash_password(password))
+    audit("user.password_reset", "user", user_id, target.get("email"),
+          tenant_id=target.get("tenant_id"))
+    flash("Password reset for {0}. Share it with them securely.".format(
+        target.get("email")), "success")
+    return _users_redirect(tenant_id)
 
 
 # ---------------------------------------------------------------------------

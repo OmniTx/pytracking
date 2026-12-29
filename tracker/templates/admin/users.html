@@ -1,0 +1,94 @@
+{% extends "admin/base.html" %}
+{# SPDX-License-Identifier: Apache-2.0 #}
+{% block title %}Users · pytracking{% endblock %}
+{% block body %}
+<div class="page-head">
+  <h1>Users{% if tenant %} <span class="muted" style="font-size:14px;font-weight:400">· {{ tenant.name }} (<code>{{ tenant.slug }}</code>)</span>{% elif super_admin %} <span class="muted" style="font-size:14px;font-weight:400">· super admins</span>{% endif %}</h1>
+  <a class="btn" href="#create-user">+ New user</a>
+</div>
+
+{% if super_admin %}
+<div class="tabs">
+  <a class="tab {% if not tenant %}active{% endif %}" href="{{ url_for('admin.users') }}">Super admins</a>
+  {% for t in tenants %}
+  <a class="tab {% if tenant and tenant.id == t.id %}active{% endif %}" href="{{ url_for('admin.users', tenant=t.id) }}">{{ t.name }}</a>
+  {% endfor %}
+</div>
+{% endif %}
+
+<p class="hint">{% if tenant %}These users sign in to tenant <code>{{ tenant.slug }}</code> only.{% elif super_admin %}Super admins can manage every tenant. Pick a tenant tab above to manage its users.{% else %}These users sign in to your tenant only.{% endif %}
+Tenant admins can change data; viewers are read-only. Deactivating a user blocks sign-in immediately and can be undone. You cannot deactivate yourself{% if super_admin %} or the last active super admin{% endif %}.</p>
+
+<div class="panel">
+  <div class="table-wrap">
+    <table class="table table-cards">
+      <thead>
+        <tr><th>User</th><th>Username</th><th>Role</th><th>Status</th><th>Manage</th></tr>
+      </thead>
+      <tbody>
+        {% for u in users %}
+        <tr>
+          <td data-label="User">{{ u.name or u.email }}{% if u.name %}<br><span class="muted">{{ u.email }}</span>{% endif %}{% if u.id == user.id %} <span class="pill">you</span>{% endif %}</td>
+          <td data-label="Username">{% if u.username %}<code>{{ u.username }}</code>{% else %}<span class="muted">—</span>{% endif %}</td>
+          <td data-label="Role"><span class="pill">{{ u.role }}</span></td>
+          <td data-label="Status"><span class="pill pill-{{ 'active' if u.active else 'disabled' }}">{{ 'active' if u.active else 'deactivated' }}</span></td>
+          <td class="actions">
+            {% if u.id != user.id %}
+            <form method="post" action="{{ url_for('admin.user_toggle', user_id=u.id) }}" class="inline"
+                  {% if u.active %}onsubmit="return confirm({{ ('Deactivate ' ~ u.email ~ '? They will be signed out and cannot sign in until reactivated.')|tojson }});"{% endif %}>
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              {% if tenant %}<input type="hidden" name="tenant" value="{{ tenant.id }}">{% endif %}
+              <button class="btn {{ 'btn-danger' if u.active else '' }} btn-sm" type="submit">{{ 'Deactivate' if u.active else 'Reactivate' }}</button>
+            </form>
+            <form method="post" action="{{ url_for('admin.user_reset_password', user_id=u.id) }}" class="inline" style="display:inline-flex;gap:.35rem;flex-wrap:wrap;margin-top:.4rem"
+                  onsubmit="return confirm({{ ('Reset the password for ' ~ u.email ~ '? Their current password stops working.')|tojson }});">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              {% if tenant %}<input type="hidden" name="tenant" value="{{ tenant.id }}">{% endif %}
+              <label class="muted" for="reset-pw-{{ u.id }}">New password</label>
+              <input id="reset-pw-{{ u.id }}" name="password" type="password" autocomplete="new-password" required minlength="8">
+              <label class="muted" for="reset-pw2-{{ u.id }}">Confirm</label>
+              <input id="reset-pw2-{{ u.id }}" name="password_confirm" type="password" autocomplete="new-password" required minlength="8">
+              <button class="btn btn-ghost btn-sm" type="submit">Reset password</button>
+            </form>
+            {% else %}
+            <span class="muted">Manage your own account in <a href="{{ url_for('admin.profile', tenant=tenant.id if tenant else None) }}">Profile</a>.</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" class="empty">No users here yet. <a href="#create-user">Create the first user</a>{% if super_admin and not tenant %} or pick a tenant tab to add its users{% endif %}.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="panel" style="max-width:44rem" id="create-user">
+  <h2>Create user</h2>
+  <form method="post" action="{{ url_for('admin.user_new') }}" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if tenant %}<input type="hidden" name="tenant" value="{{ tenant.id }}">{% endif %}
+    <label for="user-name">Name <span class="muted">(optional)</span></label>
+    <input id="user-name" name="name" maxlength="120" placeholder="Full name">
+    <label for="user-email">Email</label>
+    <input id="user-email" name="email" type="email" required placeholder="person@example.com">
+    <p class="hint">Used to sign in; must be unique across all tenants.</p>
+    <label for="user-username">Username <span class="muted">(optional)</span></label>
+    <input id="user-username" name="username" maxlength="64" placeholder="optional login username">
+    <p class="hint">2–64 characters (letters, digits, ., _, -). They can sign in with email or username.</p>
+    <label for="user-role">Role</label>
+    <select id="user-role" name="role">
+      <option value="tenant_admin">tenant_admin — can change this tenant's data</option>
+      <option value="viewer" selected>viewer — read-only</option>
+      {% if super_admin %}<option value="super_admin">super_admin — manages every tenant (global, ignores tenant tab)</option>{% endif %}
+    </select>
+    {% if super_admin and not tenant %}<p class="hint">No tenant is picked, so only a super_admin can be created here. Pick a tenant tab to add tenant admins or viewers.</p>{% endif %}
+    <label for="user-password">Password</label>
+    <input id="user-password" name="password" type="password" autocomplete="new-password" required minlength="8">
+    <p class="hint">At least 8 characters. Share it securely; it is never shown again.</p>
+    <label for="user-password-confirm">Confirm password</label>
+    <input id="user-password-confirm" name="password_confirm" type="password" autocomplete="new-password" required minlength="8">
+    <button class="btn" type="submit">Create user</button>
+  </form>
+</div>
+{% endblock %}
