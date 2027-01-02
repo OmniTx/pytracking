@@ -100,6 +100,14 @@ class GA4Adapter(Adapter):
             if dst not in params:
                 for src in srcs:
                     if raw_custom.get(src) is not None: params[dst] = raw_custom[src]; break
+        # Carry captured source so a server purchase whose session join is
+        # imperfect still reports its campaign instead of (direct)/(none).
+        # utm_* custom params do not set GA4 source; session_* do.
+        for dst, src_key in (("session_source", "utm_source"),
+                             ("session_medium", "utm_medium"),
+                             ("session_campaign", "utm_campaign")):
+            if raw_custom.get(src_key) and dst not in params:
+                params[dst] = str(raw_custom[src_key])[:100]
         if data.get("ga_session_id"):
             try:
                 params.setdefault("session_id", int(data["ga_session_id"]))

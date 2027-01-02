@@ -26,6 +26,7 @@ class Pytracking_WooCommerce {
         add_action('woocommerce_checkout_create_order', array($this, 'save_order_attribution_meta'), 20, 2);
         add_action('woocommerce_checkout_order_created', array($this, 'save_order_attribution_meta_after_create'), 25, 1);
         add_action('woocommerce_store_api_checkout_update_order_meta', array($this, 'save_order_attribution_meta_blocks'), 20);
+        add_action('woocommerce_after_order_notes', array($this, 'render_checkout_capture_fields'));
         add_action('woocommerce_payment_complete', array($this, 'send_server_purchase'), 20);
         add_action('woocommerce_order_status_processing', array($this, 'send_server_purchase'), 20);
         add_action('woocommerce_order_status_completed', array($this, 'send_delivered_purchase'), 20);
@@ -361,28 +362,71 @@ class Pytracking_WooCommerce {
         return $type . ' · ' . $os . ' · ' . $browser;
     }
 
+    public function render_checkout_capture_fields() {
+        // Filled by head JS at submit time (fresh _ga/_fbp read + stored
+        // first/last touch). Classic checkout posts these; block checkout
+        // relies on the _pt_ids/_pt_attr cookies the same JS refreshes.
+        foreach (array('pt_ga_cid', 'pt_ga_sid', 'pt_fbp', 'pt_fbc', 'pt_id', 'pt_attr') as $field) {
+            echo '<input type="hidden" name="' . esc_attr($field) . '" id="' . esc_attr($field) . '" value="">';
+        }
+    }
+
     public function save_order_attribution_meta($order, $data = array()) {
         if (!$order || !is_a($order, 'WC_Order')) {
             return;
         }
-        if (!empty($_COOKIE['_pt_id'])) {
+        // Identity capture priority: hidden checkout fields (JS re-reads
+        // _ga/_ga_*/_fbp/_fbc at submit time, after GTM/Meta async load and
+        // consent) > _pt_ids cookie (same JS, refreshed delayed) > raw
+        // cookies on the checkout POST. Raw-cookie-only capture lost GA ids
+        // whenever checkout ran before those cookies existed or the POST
+        // came through a path that stripped them (order3126 defect).
+        $posted_ids = array();
+        foreach (array('pt_ga_cid', 'pt_ga_sid', 'pt_fbp', 'pt_fbc', 'pt_id') as $field) {
+            if (!empty($_POST[$field]) && is_string($_POST[$field])) { // phpcs:ignore WordPress.Security.NonceVerification -- WooCommerce verifies checkout nonce; values format-validated below.
+                $posted_ids[$field] = sanitize_text_field(wp_unslash($_POST[$field]));
+            }
+        }
+        if (empty($posted_ids) && !empty($_COOKIE['_pt_ids'])) {
+            $ids_decoded = json_decode(wp_unslash($_COOKIE['_pt_ids']), true);
+            if (!is_array($ids_decoded)) {
+                $ids_decoded = json_decode(urldecode(wp_unslash($_COOKIE['_pt_ids'])), true);
+            }
+            if (is_array($ids_decoded)) {
+                foreach (array('ga_cid' => 'pt_ga_cid', 'ga_sid' => 'pt_ga_sid', 'fbp' => 'pt_fbp', 'fbc' => 'pt_fbc', 'pt_id' => 'pt_id') as $k => $field) {
+                    if (!empty($ids_decoded[$k]) && is_string($ids_decoded[$k])) {
+                        $posted_ids[$field] = sanitize_text_field($ids_decoded[$k]);
+                    }
+                }
+            }
+        }
+        if (!empty($posted_ids['pt_id'])) {
+            $order->update_meta_data('_pt_id', $posted_ids['pt_id']);
+        } elseif (!empty($_COOKIE['_pt_id'])) {
             $order->update_meta_data('_pt_id', sanitize_text_field(wp_unslash($_COOKIE['_pt_id'])));
         }
-        if (!empty($_COOKIE['_fbp'])) {
-            $order->update_meta_data('_pt_fbp', sanitize_text_field(wp_unslash($_COOKIE['_fbp'])));
+        $fbp_val = !empty($posted_ids['pt_fbp']) ? $posted_ids['pt_fbp'] : (!empty($_COOKIE['_fbp']) ? sanitize_text_field(wp_unslash($_COOKIE['_fbp'])) : '');
+        if ($fbp_val && preg_match('/^fb\.\d+\.\d+\./', $fbp_val)) {
+            $order->update_meta_data('_pt_fbp', $fbp_val);
         }
-        if (!empty($_COOKIE['_fbc'])) {
-            $order->update_meta_data('_pt_fbc', sanitize_text_field(wp_unslash($_COOKIE['_fbc'])));
+        $fbc_val = !empty($posted_ids['pt_fbc']) ? $posted_ids['pt_fbc'] : (!empty($_COOKIE['_fbc']) ? sanitize_text_field(wp_unslash($_COOKIE['_fbc'])) : '');
+        if ($fbc_val && preg_match('/^fb\.\d+\.\d+\./', $fbc_val)) {
+            $order->update_meta_data('_pt_fbc', $fbc_val);
         }
-        if (!empty($_COOKIE['_ga'])) {
+        if (!empty($posted_ids['pt_ga_cid']) && preg_match('/^\d+\.\d+$/', $posted_ids['pt_ga_cid'])) {
+            $order->update_meta_data('_pt_ga_cid', $posted_ids['pt_ga_cid']);
+        } elseif (!empty($_COOKIE['_ga'])) {
             $ga_parts = explode('.', sanitize_text_field(wp_unslash($_COOKIE['_ga'])));
             if (count($ga_parts) >= 4 && ctype_digit($ga_parts[2]) && ctype_digit($ga_parts[3])) {
                 $order->update_meta_data('_pt_ga_cid', $ga_parts[2] . '.' . $ga_parts[3]);
             }
         }
+        if (!empty($posted_ids['pt_ga_sid']) && ctype_digit($posted_ids['pt_ga_sid'])) {
+            $order->update_meta_data('_pt_ga_sid', $posted_ids['pt_ga_sid']);
+        }
         // Several GA4 streams can each leave a _ga_<id> cookie; cookie order
         // is arbitrary, so keep the newest session instead of the first.
-        $best_ga_sid = 0;
+        $best_ga_sid = $order->get_meta('_pt_ga_sid') ? (int) $order->get_meta('_pt_ga_sid') : 0;
         foreach ($_COOKIE as $ckey => $cval) {
             if (strpos((string) $ckey, '_ga_') === 0 && is_string($cval)) {
                 $gs = sanitize_text_field(wp_unslash($cval));
@@ -408,8 +452,14 @@ class Pytracking_WooCommerce {
         }
 
         $attr = array();
-        if (!empty($_COOKIE['_pt_attr'])) {
-            $raw_cookie = wp_unslash($_COOKIE['_pt_attr']);
+        $raw_attr_source = '';
+        if (!empty($_POST['pt_attr']) && is_string($_POST['pt_attr'])) { // phpcs:ignore WordPress.Security.NonceVerification -- WooCommerce verifies checkout nonce; sanitized via sanitize_touch.
+            $raw_attr_source = wp_unslash($_POST['pt_attr']);
+        } elseif (!empty($_COOKIE['_pt_attr'])) {
+            $raw_attr_source = wp_unslash($_COOKIE['_pt_attr']);
+        }
+        if ($raw_attr_source !== '') {
+            $raw_cookie = $raw_attr_source;
             $decoded = json_decode($raw_cookie, true);
             if (!is_array($decoded)) {
                 $decoded = json_decode(urldecode($raw_cookie), true);
@@ -834,6 +884,146 @@ class Pytracking_WooCommerce {
         return $order;
     }
 
+    /**
+     * Derive missing Meta geo fields (ct/st/zp/country) from a one-line BD
+     * address. WooCommerce COD checkouts here collect a single address line,
+     * so city/state/postcode are usually empty and Meta match quality loses
+     * three fields. Rules: explicit Woo fields always win; postcode is only
+     * taken when written in the address or when the named area has a single
+     * well-known postcode; ambiguous areas yield city/district only, never a
+     * guessed postcode. Returns canonical English values; hashing happens in
+     * order_user_data so browser advanced matching and server CAPI agree.
+     */
+    private function derive_bd_address_fields($order) {
+        $country = strtoupper((string) $order->get_billing_country());
+        $address = trim($order->get_billing_address_1() . ' ' . $order->get_billing_address_2());
+        if ($address === '' && method_exists($order, 'get_shipping_address_1')) {
+            $address = trim($order->get_shipping_address_1() . ' ' . $order->get_shipping_address_2());
+            if ($country === '') $country = strtoupper((string) $order->get_shipping_country());
+        }
+        if ($address === '' || ($country !== '' && $country !== 'BD')) {
+            return array();
+        }
+        $hay = ' ' . strtolower(preg_replace('/\s+/', ' ', $address)) . ' ';
+        // District => division (Meta "st" is the state equivalent).
+        $districts = array(
+            'dhaka' => 'dhaka', 'gazipur' => 'dhaka', 'narayanganj' => 'dhaka',
+            'narsingdi' => 'dhaka', 'tangail' => 'dhaka', 'kishoreganj' => 'dhaka',
+            'manikganj' => 'dhaka', 'munshiganj' => 'dhaka', 'rajbari' => 'dhaka',
+            'madaripur' => 'dhaka', 'gopalganj' => 'dhaka', 'faridpur' => 'dhaka',
+            'shariatpur' => 'dhaka',
+            'chattogram' => 'chattogram', 'chittagong' => 'chattogram',
+            'cox\'s bazar' => 'chattogram', 'coxs bazar' => 'chattogram',
+            'cumilla' => 'chattogram', 'comilla' => 'chattogram',
+            'feni' => 'chattogram', 'brahmanbaria' => 'chattogram',
+            'rangamati' => 'chattogram', 'noakhali' => 'chattogram',
+            'chandpur' => 'chattogram', 'lakshmipur' => 'chattogram',
+            'khagrachhari' => 'chattogram', 'bandarban' => 'chattogram',
+            'khulna' => 'khulna', 'jashore' => 'khulna', 'jessore' => 'khulna',
+            'satkhira' => 'khulna', 'meherpur' => 'khulna', 'narail' => 'khulna',
+            'chuadanga' => 'khulna', 'kushtia' => 'khulna', 'magura' => 'khulna',
+            'bagerhat' => 'khulna', 'jhenaidah' => 'khulna',
+            'rajshahi' => 'rajshahi', 'sirajganj' => 'rajshahi',
+            'pabna' => 'rajshahi', 'bogura' => 'rajshahi', 'bogra' => 'rajshahi',
+            'natore' => 'rajshahi', 'joypurhat' => 'rajshahi',
+            'chapainawabganj' => 'rajshahi', 'naogaon' => 'rajshahi',
+            'barishal' => 'barishal', 'barisal' => 'barishal',
+            'jhalokati' => 'barishal', 'patuakhali' => 'barishal',
+            'pirojpur' => 'barishal', 'bhola' => 'barishal', 'barguna' => 'barishal',
+            'sylhet' => 'sylhet', 'moulvibazar' => 'sylhet',
+            'habiganj' => 'sylhet', 'sunamganj' => 'sylhet',
+            'rangpur' => 'rangpur', 'panchagarh' => 'rangpur',
+            'dinajpur' => 'rangpur', 'lalmonirhat' => 'rangpur',
+            'nilphamari' => 'rangpur', 'gaibandha' => 'rangpur',
+            'thakurgaon' => 'rangpur', 'kurigram' => 'rangpur',
+            'mymensingh' => 'mymensingh', 'sherpur' => 'mymensingh',
+            'jamalpur' => 'mymensingh', 'netrokona' => 'mymensingh',
+            // Bangla-script district names customers commonly type.
+            'ঢাকা' => 'dhaka', 'গাজীপুর' => 'dhaka', 'নারায়ণগঞ্জ' => 'dhaka',
+            'চট্টগ্রাম' => 'chattogram', 'কুমিল্লা' => 'chattogram',
+            'খুলনা' => 'khulna', 'রাজশাহী' => 'rajshahi',
+            'বরিশাল' => 'barishal', 'সিলেট' => 'sylhet',
+            'রংপুর' => 'rangpur', 'ময়মনসিংহ' => 'mymensingh',
+        );
+        // Area/upazila => array(city, district, postcode-or-empty). Postcode
+        // only where the area has one dominant code; multi-code areas
+        // (Mirpur, Dhanmondi, Mohammadpur...) intentionally leave it empty.
+        $areas = array(
+            'savar' => array('savar', 'dhaka', '1340'),
+            'সাভার' => array('savar', 'dhaka', '1340'),
+            'uttara' => array('uttara', 'dhaka', '1230'),
+            'gulshan' => array('gulshan', 'dhaka', '1212'),
+            'banani' => array('banani', 'dhaka', '1213'),
+            'mirpur' => array('mirpur', 'dhaka', ''),
+            'dhanmondi' => array('dhanmondi', 'dhaka', ''),
+            'mohammadpur' => array('mohammadpur', 'dhaka', ''),
+            'badda' => array('badda', 'dhaka', ''),
+            'jatrabari' => array('jatrabari', 'dhaka', ''),
+            'keraniganj' => array('keraniganj', 'dhaka', ''),
+            'tongi' => array('tongi', 'gazipur', '1710'),
+            'ashulia' => array('ashulia', 'dhaka', '1341'),
+            'hemayetpur' => array('hemayetpur', 'dhaka', ''),
+            'narayanganj sadar' => array('narayanganj', 'narayanganj', '1400'),
+            'gazipur sadar' => array('gazipur', 'gazipur', '1700'),
+            'cumilla sadar' => array('cumilla', 'cumilla', '3500'),
+            'comilla sadar' => array('cumilla', 'cumilla', '3500'),
+        );
+        $out = array();
+        $district = '';
+        $division = '';
+        // Longest names first so "narayanganj sadar" beats "narayanganj".
+        $area_names = array_keys($areas);
+        usort($area_names, function ($a, $b) { return strlen($b) - strlen($a); });
+        foreach ($area_names as $name) {
+            if (preg_match('/(?<![a-z])' . preg_quote($name, '/') . '(?![a-z])/u', $hay)) {
+                $out['ct'] = $areas[$name][0];
+                $district = $areas[$name][1];
+                if ($areas[$name][2] !== '') $out['zp'] = $areas[$name][2];
+                break;
+            }
+        }
+        if ($district === '') {
+            $district_names = array_keys($districts);
+            usort($district_names, function ($a, $b) { return strlen($b) - strlen($a); });
+            foreach ($district_names as $name) {
+                if (preg_match('/(?<![a-z])' . preg_quote($name, '/') . '(?![a-z])/u', $hay)) {
+                    $district = $name;
+                    $division = $districts[$name];
+                    break;
+                }
+            }
+        } elseif (isset($districts[$district])) {
+            $division = $districts[$district];
+        }
+        if (empty($out['ct']) && $district !== '') {
+            // Canonical English district as city when no area matched;
+            // Bangla-script keys map through their division only if the
+            // district itself is not ASCII-safe for Meta hashing.
+            $out['ct'] = preg_match('/^[a-z ]+$/', $district) ? $district : $division;
+        }
+        if ($division !== '') $out['st'] = $division;
+        // Explicit postcode in the address beats any area-derived one.
+        // Labelled ("post code 1340") or trailing standalone 4-digit token;
+        // house/road numbers are excluded by requiring it not be followed
+        // by road/house/block words and not be part of a phone number.
+        $explicit_zip = '';
+        if (preg_match('/(?:post\s*code|postcode|zip)\s*[:\-]?\s*(\d{4})\b/i', $address, $zm)) {
+            $explicit_zip = $zm[1];
+        } elseif (preg_match('/(?:^|[,\s])(\d{4})\s*$/', trim($address), $zm)) {
+            $explicit_zip = $zm[1];
+        } elseif (preg_match('/[,\s](\d{4})(?=[,\s]|$)(?!\s*(?:road|rd|house|block|sector|avenue|lane|floor|holding))/i', $address, $zm)
+                  && ($district !== '' || !empty($out['ct']))) {
+            $explicit_zip = $zm[1];
+        }
+        if ($explicit_zip !== '' && $explicit_zip[0] !== '0') {
+            $out['zp'] = $explicit_zip;
+        }
+        if (!empty($out) && $country === '') {
+            $out['country'] = 'bd';
+        }
+        return $out;
+    }
+
     private function order_user_data($order) {
         $data = array();
         if ($order->get_billing_email()) $data['em'] = $this->sha256_norm($order->get_billing_email());
@@ -844,6 +1034,16 @@ class Pytracking_WooCommerce {
         if ($order->get_billing_state()) $data['st'] = $this->sha256_norm($order->get_billing_state(), false, '', true);
         if ($order->get_billing_city()) $data['ct'] = $this->sha256_norm($order->get_billing_city(), false, '', true);
         if ($order->get_billing_postcode()) $data['zp'] = $this->sha256_norm($order->get_billing_postcode(), false, '', true);
+        // Fill only what Woo left empty, derived from the one-line address.
+        // Same function feeds browser advanced matching and server purchase,
+        // so both sides hash identical ct/st/zp values.
+        if (empty($data['ct']) || empty($data['st']) || empty($data['zp']) || empty($data['country'])) {
+            foreach ($this->derive_bd_address_fields($order) as $field => $value) {
+                if (empty($data[$field]) && $value !== '') {
+                    $data[$field] = $this->sha256_norm($value, false, '', true);
+                }
+            }
+        }
         if ($order->get_customer_id()) $data['external_id'] = $this->sha256_norm((string) $order->get_customer_id());
         return $data;
     }
@@ -913,10 +1113,71 @@ class Pytracking_WooCommerce {
         <script src="<?php echo esc_url($sdk_url); ?>" data-no-optimize="1" data-cfasync="false" nowprocket></script>
         <script data-no-optimize="1" data-cfasync="false" nowprocket>
         (function () {
+            // Attribution + identity capture. Runs in head, but GTM/Meta load
+            // async and consent may delay _ga/_fbp, so identity is re-read
+            // delayed and again at checkout submit. First touch is never
+            // stuck on a signal-less Direct visit, and a Direct visit never
+            // overwrites a signal last touch (UTM-stripped defect).
+            var secureFlag = window.location.protocol === 'https:' ? '; Secure' : '';
+            function readCookie(name) {
+                var m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+                if (!m) return '';
+                try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; }
+            }
+            function writeCookie(name, value, maxAge) {
+                document.cookie = name + '=' + encodeURIComponent(value) + '; path=/; max-age=' + maxAge + '; SameSite=Lax' + secureFlag;
+            }
+            function lsGet(k) { try { return window.localStorage ? localStorage.getItem(k) : null; } catch (e) { return null; } }
+            function lsSet(k, v) { try { if (window.localStorage) localStorage.setItem(k, v); } catch (e) {} }
+            function parseJson(raw) { try { var o = JSON.parse(raw || ''); return (o && typeof o === 'object') ? o : {}; } catch (e) { return {}; } }
+            function hasSignal(t) {
+                return !!(t && (t.referrer || t.utm_source || t.utm_medium || t.utm_campaign || t.fbclid || t.gclid || t.ttclid || t.msclkid || t.gbraid || t.wbraid || t.srsltid));
+            }
+            function readIds() {
+                var ids = {};
+                var ga = readCookie('_ga').split('.');
+                if (ga.length >= 4 && /^\d+$/.test(ga[2]) && /^\d+$/.test(ga[3])) ids.ga_cid = ga[2] + '.' + ga[3];
+                var re = /(?:^|; )_ga_[A-Z0-9]+=([^;]*)/g, m, best = 0;
+                while ((m = re.exec(document.cookie)) !== null) {
+                    var gs = m[1]; try { gs = decodeURIComponent(gs); } catch (e) {}
+                    var gm = gs.match(/^GS[12]\.\d+\.(\d+)\./) || gs.match(/(?:^|\.)s(\d+)/);
+                    if (gm) best = Math.max(best, parseInt(gm[1], 10) || 0);
+                }
+                if (best > 0) ids.ga_sid = String(best);
+                var fbp = readCookie('_fbp'); if (/^fb\.\d+\.\d+\./.test(fbp)) ids.fbp = fbp;
+                var fbc = readCookie('_fbc'); if (/^fb\.\d+\.\d+\./.test(fbc)) ids.fbc = fbc;
+                var pt = readCookie('_pt_id'); if (pt) ids.pt_id = pt;
+                return ids;
+            }
+            function persistIds() {
+                try {
+                    var prev = parseJson(readCookie('_pt_ids') || lsGet('_pt_ids') || '');
+                    var ids = readIds();
+                    for (var k in prev) { if (!ids[k] && prev[k]) ids[k] = prev[k]; }
+                    var raw = JSON.stringify(ids);
+                    writeCookie('_pt_ids', raw, 2592000);
+                    lsSet('_pt_ids', raw);
+                    return ids;
+                } catch (e) { return {}; }
+            }
+            function fillCheckoutFields() {
+                try {
+                    var ids = persistIds();
+                    var map = { pt_ga_cid: ids.ga_cid, pt_ga_sid: ids.ga_sid, pt_fbp: ids.fbp, pt_fbc: ids.fbc, pt_id: ids.pt_id,
+                                pt_attr: readCookie('_pt_attr') || lsGet('_pt_attr') || '' };
+                    for (var id in map) {
+                        var el = document.getElementById(id);
+                        if (el && map[id]) el.value = map[id];
+                    }
+                } catch (e) {}
+            }
             try {
-                var m = document.cookie.match(/(?:^|; )_pt_attr=([^;]*)/);
-                var attr = m ? JSON.parse(decodeURIComponent(m[1])) : {};
-                if (!attr || typeof attr !== 'object') attr = {};
+                var attr = parseJson(readCookie('_pt_attr') || '');
+                var lsAttr = parseJson(lsGet('_pt_attr') || '');
+                // Cookie truncated/blocked on some paths: localStorage is the
+                // backup; prefer whichever copy carries a signal touch.
+                if (!hasSignal(attr.last) && hasSignal(lsAttr.last)) attr = lsAttr;
+                if (!hasSignal(attr.first) && hasSignal(lsAttr.first)) attr.first = lsAttr.first;
                 var q = new URLSearchParams(window.location.search || '');
                 var touch = { landing: (window.location.pathname || '/') + (window.location.search || '').slice(0, 200) };
                 ['utm_source','utm_medium','utm_campaign','utm_content','utm_term','fbclid','gclid','ttclid','msclkid','gbraid','wbraid','srsltid'].forEach(function (k) {
@@ -927,45 +1188,40 @@ class Pytracking_WooCommerce {
                 if (ref) {
                     try {
                         var curHost = (window.location.hostname || '').replace(/^www\./, '');
-                        var refHost = '';
-                        if (ref.indexOf('android-app://') === 0) {
-                            refHost = ref.slice(14).split('/')[0] || '';
-                        } else {
-                            refHost = new URL(ref).hostname.replace(/^www\./, '');
-                        }
+                        var refHost = ref.indexOf('android-app://') === 0
+                            ? (ref.slice(14).split('/')[0] || '')
+                            : new URL(ref).hostname.replace(/^www\./, '');
                         if (refHost && refHost !== curHost) touch.referrer = ref.slice(0, 300);
                     } catch (e) {}
                 }
                 var sbjsRead = function (name) {
-                    var sm = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
-                    if (!sm) return {};
+                    var raw = readCookie(name);
+                    if (!raw) return {};
                     var res = {};
-                    decodeURIComponent(sm[1]).split('|||').forEach(function (p) {
-                        var idx = p.indexOf('=');
+                    raw.split('|||').forEach(function (part) {
+                        var idx = part.indexOf('=');
                         if (idx > 0) {
-                            var k = p.slice(0, idx), v = p.slice(idx + 1);
+                            var k = part.slice(0, idx), v = part.slice(idx + 1);
                             if (v && v !== '(none)' && v !== '(direct)' && v !== '(not set)') res[k] = v;
                         }
                     });
                     return res;
                 };
-                var hasSignal = !!(touch.referrer || touch.utm_source || touch.utm_medium || touch.utm_campaign || touch.fbclid || touch.gclid || touch.ttclid || touch.msclkid || touch.gbraid || touch.wbraid || touch.srsltid);
-                if (!hasSignal) {
+                if (!hasSignal(touch)) {
                     var sc = sbjsRead('sbjs_current');
                     if (sc.typ && sc.typ !== 'typein') {
                         touch.sbjs_type = sc.typ;
-                        if (sc.src && !touch.utm_source) touch.utm_source = sc.src;
-                        if (sc.mdm && !touch.utm_medium) touch.utm_medium = sc.mdm;
-                        if (sc.cmp && !touch.utm_campaign) touch.utm_campaign = sc.cmp;
+                        if (sc.src) touch.utm_source = sc.src;
+                        if (sc.mdm) touch.utm_medium = sc.mdm;
+                        if (sc.cmp) touch.utm_campaign = sc.cmp;
                         var sa = sbjsRead('sbjs_current_add');
-                        if (sa.rf && !touch.referrer) touch.referrer = sa.rf.slice(0, 300);
-                        hasSignal = true;
+                        if (sa.rf) touch.referrer = sa.rf.slice(0, 300);
                     }
                 }
-                if (!attr.first) attr.first = touch;
-                if (!attr.last || hasSignal) attr.last = touch;
-                var ss = sbjsRead('sbjs_session');
-                var sbjsPgs = parseInt(ss.pgs || 0, 10) || 0;
+                var signal = hasSignal(touch);
+                if (!attr.first || (!hasSignal(attr.first) && signal)) attr.first = touch;
+                if (!attr.last || signal) attr.last = touch;
+                var sbjsPgs = parseInt(sbjsRead('sbjs_session').pgs || 0, 10) || 0;
                 attr.pv = Math.max((parseInt(attr.pv || 0, 10) || 0) + 1, sbjsPgs);
                 var pages = Array.isArray(attr.pages) ? attr.pages : [];
                 var curPath = (window.location.pathname || '/').slice(0, 120);
@@ -974,9 +1230,19 @@ class Pytracking_WooCommerce {
                     if (pages.length > 5) pages = pages.slice(pages.length - 5);
                 }
                 attr.pages = pages;
-                var secureFlag = window.location.protocol === 'https:' ? '; Secure' : '';
-                document.cookie = '_pt_attr=' + encodeURIComponent(JSON.stringify(attr)) + '; path=/; max-age=2592000; SameSite=Lax' + secureFlag;
+                var attrRaw = JSON.stringify(attr);
+                writeCookie('_pt_attr', attrRaw, 2592000);
+                lsSet('_pt_attr', attrRaw);
             } catch (e) {}
+            persistIds();
+            // GTM/Meta/consent may set _ga/_fbp after head runs.
+            setTimeout(persistIds, 1500);
+            setTimeout(persistIds, 4000);
+            document.addEventListener('DOMContentLoaded', fillCheckoutFields);
+            document.addEventListener('submit', fillCheckoutFields, true);
+            document.addEventListener('visibilitychange', function () {
+                if (document.visibilityState === 'hidden') persistIds();
+            });
         })();
         window._ptDebug = <?php echo $debug_mode ? 'true' : 'false'; ?> || (window.location && window.location.search.indexOf('pt_debug=1') !== -1);
         if (window.pytracking) {

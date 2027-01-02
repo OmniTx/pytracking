@@ -226,6 +226,16 @@ class GA4AdapterTests(unittest.TestCase):
         event["payload"]["user_data"]["ga_client_id"] = "pt-stable-1"
         self.assertIsNone(self.make("http://127.0.0.1:1/").map(event))
 
+    def test_map_carries_session_source_from_utm(self):
+        event = make_event()
+        event["payload"]["custom_data"].update(
+            {"utm_source": "facebook", "utm_medium": "cpc", "utm_campaign": "eid-sale"})
+        params = self.make("http://127.0.0.1:1/").map(event)["events"][0]["params"]
+        self.assertEqual(params["session_source"], "facebook")
+        self.assertEqual(params["session_medium"], "cpc")
+        self.assertEqual(params["session_campaign"], "eid-sale")
+        self.assertNotIn("utm_source", params)
+
     def test_map_adds_timestamp_user_shipping_tax_coupon(self):
         import time
         event = make_event(); event["payload"]["event_time"] = int(time.time())
