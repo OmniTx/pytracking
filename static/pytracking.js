@@ -133,12 +133,15 @@
       }
     }
     if (document.cookie) {
-      var gaSessMatch = document.cookie.match(/(?:^|; )_ga_[A-Z0-9]+=([^;]*)/);
-      if (gaSessMatch) {
+      // Several GA4 streams can each leave a _ga_<id> cookie; keep the
+      // newest session instead of whichever cookie comes first.
+      var gaSessRe = /(?:^|; )_ga_[A-Z0-9]+=([^;]*)/g, gaSessMatch, bestGaSid = 0;
+      while ((gaSessMatch = gaSessRe.exec(document.cookie)) !== null) {
         var gs = decodeURIComponent(gaSessMatch[1]);
-        var gsDot = gs.match(/^GS1\.\d+\.(\d+)\./) || gs.match(/(?:^|\.)s(\d+)/);
-        if (gsDot && gsDot[1]) userData.ga_session_id = gsDot[1];
+        var gsDot = gs.match(/^GS[12]\.\d+\.(\d+)\./) || gs.match(/(?:^|\.)s(\d+)/);
+        if (gsDot && gsDot[1]) bestGaSid = Math.max(bestGaSid, parseInt(gsDot[1], 10) || 0);
       }
+      if (bestGaSid > 0) userData.ga_session_id = String(bestGaSid);
     }
 
     if (props.country) userData.country = clip(String(props.country).toLowerCase(), 16);

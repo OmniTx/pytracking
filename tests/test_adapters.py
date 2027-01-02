@@ -43,6 +43,8 @@ def make_event(name="purchase", **overrides):
                 "fbc": "fb.1.222",
                 "client_user_agent": "unit-test-agent",
                 "client_id": "pt-stable-1",
+                "ga_client_id": "111222333.444555666",
+                "ga_session_id": "1730000111",
             },
             "custom_data": {"value": 49.99, "currency": "USD"},
             "source": {"url": "https://shop.example/p/1"},
@@ -208,25 +210,32 @@ class GA4AdapterTests(unittest.TestCase):
         return self._Local({"measurement_id": "G-TEST",
                             "api_secret": "secret-value"}, url)
 
-    def test_map_uses_stable_client_id_not_fbp(self):
+    def test_map_uses_ga_client_id_not_pt_id_or_fbp(self):
         payload = self.make("http://127.0.0.1:1/").map(make_event())
-        self.assertEqual(payload["client_id"], "pt-stable-1")
+        self.assertEqual(payload["client_id"], "111222333.444555666")
+        self.assertEqual(payload["events"][0]["params"]["session_id"], 1730000111)
         self.assertEqual(payload["events"][0]["name"], "purchase")
         self.assertEqual(payload["events"][0]["params"]["event_id"], "evt-1")
 
-    def test_map_suppresses_without_stable_client_id(self):
+    def test_map_suppresses_without_ga_client_id(self):
+        # _pt_id alone must not become a synthetic GA4 user: that is what
+        # produced "(unassigned imported)" purchases with no source.
         event = make_event()
-        del event["payload"]["user_data"]["client_id"]
+        del event["payload"]["user_data"]["ga_client_id"]
+        self.assertIsNone(self.make("http://127.0.0.1:1/").map(event))
+        event["payload"]["user_data"]["ga_client_id"] = "pt-stable-1"
         self.assertIsNone(self.make("http://127.0.0.1:1/").map(event))
 
     def test_map_adds_timestamp_user_shipping_tax_coupon(self):
         import time
         event = make_event(); event["payload"]["event_time"] = int(time.time())
-        event["payload"]["user_data"]["external_id"] = "42"
+        event["payload"]["user_data"]["external_id"] = "a" * 64
+        event["payload"]["custom_data"]["user_id"] = "42"
         event["payload"]["custom_data"].update({"shipping_total": 60, "tax_total": 5, "coupon_code": "EID"})
         payload = self.make("http://127.0.0.1:1/").map(event)
         self.assertEqual(payload["user_id"], "42")
-        self.assertIn("timestamp_micros", payload["events"][0])
+        self.assertIn("timestamp_micros", payload)
+        self.assertNotIn("timestamp_micros", payload["events"][0])
         params = payload["events"][0]["params"]
         self.assertEqual((params["shipping"], params["tax"], params["coupon"]), (60, 5, "EID"))
 

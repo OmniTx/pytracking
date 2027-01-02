@@ -380,14 +380,19 @@ class Pytracking_WooCommerce {
                 $order->update_meta_data('_pt_ga_cid', $ga_parts[2] . '.' . $ga_parts[3]);
             }
         }
+        // Several GA4 streams can each leave a _ga_<id> cookie; cookie order
+        // is arbitrary, so keep the newest session instead of the first.
+        $best_ga_sid = 0;
         foreach ($_COOKIE as $ckey => $cval) {
             if (strpos((string) $ckey, '_ga_') === 0 && is_string($cval)) {
                 $gs = sanitize_text_field(wp_unslash($cval));
-                if (preg_match('/^GS1\.\d+\.(\d+)\./', $gs, $gm) || preg_match('/(?:^|\.)s(\d+)/', $gs, $gm)) {
-                    $order->update_meta_data('_pt_ga_sid', $gm[1]);
-                    break;
+                if (preg_match('/^GS[12]\.\d+\.(\d+)\./', $gs, $gm) || preg_match('/(?:^|\.)s(\d+)/', $gs, $gm)) {
+                    $best_ga_sid = max($best_ga_sid, (int) $gm[1]);
                 }
             }
+        }
+        if ($best_ga_sid > 0) {
+            $order->update_meta_data('_pt_ga_sid', (string) $best_ga_sid);
         }
         $ua = '';
         if (!empty($_SERVER['HTTP_USER_AGENT'])) {
@@ -1072,6 +1077,9 @@ class Pytracking_WooCommerce {
             }
         } else {
             $order = $this->get_received_order();
+            if ($order && $this->is_test_order($order)) {
+                $order = false;
+            }
             if ($order && !$order->get_meta('_pt_browser_purchase_sent')) {
                 // Server-side once-only guard: order-received reloads must not
                 // refire browser Purchase (localStorage alone proved unreliable
@@ -1238,6 +1246,18 @@ class Pytracking_WooCommerce {
         <?php
     }
 
+    private function is_test_order($order) {
+        // Manual/admin orders and explicitly flagged test orders must not
+        // train Meta or pollute GA4 revenue. Storefront test checkouts can
+        // opt out per order with the _pt_test_order meta or this filter.
+        if ($order->get_meta('_pt_test_order')) {
+            return true;
+        }
+        $created_via = method_exists($order, 'get_created_via') ? (string) $order->get_created_via() : '';
+        $is_test = in_array($created_via, array('admin', 'manual'), true);
+        return (bool) apply_filters('pytracking_is_test_order', $is_test, $order);
+    }
+
     public function send_delivered_purchase($order_id) {
         // Hybrid COD: Purchase fires at order for optimization volume;
         // delivered_purchase fires once on Completed for clean reporting /
@@ -1252,6 +1272,9 @@ class Pytracking_WooCommerce {
         }
         $order = wc_get_order($order_id);
         if (!$order || $order->get_meta($delivered ? '_pt_delivered_sent' : '_pytracking_sent')) {
+            return;
+        }
+        if ($this->is_test_order($order)) {
             return;
         }
         $user_data = $this->order_user_data($order);
@@ -1308,6 +1331,7 @@ class Pytracking_WooCommerce {
         }
         $custom_data = array(
             'order_id'     => (string) $order->get_order_number(),
+            'transaction_id' => (string) $order->get_id(),
             'value'        => (float) $order->get_total(),
             'currency'     => $order->get_currency(),
             'content_ids'  => $ids,
@@ -1321,6 +1345,12 @@ class Pytracking_WooCommerce {
         );
         if ($ch && $ch !== 'Direct') {
             $custom_data['traffic_source'] = $ch;
+        }
+        foreach (array('utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term') as $utm_key) {
+            $utm_val = $order->get_meta('_pt_' . $utm_key);
+            if ($utm_val) {
+                $custom_data[$utm_key] = $utm_val;
+            }
         }
 
         $body_data = array(
