@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """GA4 Measurement Protocol adapter."""
 
+import re
 import time
 import urllib.parse
 
@@ -23,6 +24,13 @@ GA4_EVENT_NAMES = {
     "checkout": "begin_checkout",
 }
 _META_ONLY_PARAMS = frozenset(["content_ids", "content_type", "contents", "content_name", "num_items"])
+# Internal pytracking fields: useful in our own store, noise (or worse,
+# misattribution) as GA4 event parameters.
+_INTERNAL_PARAMS = frozenset([
+    "order_id", "traffic_source", "user_id", "test",
+    "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term",
+])
+_GA_CLIENT_ID = re.compile(r"^\d+\.\d+$")
 
 
 class GA4Adapter(Adapter):
@@ -48,12 +56,17 @@ class GA4Adapter(Adapter):
         if consent_denied(event, "analytics_storage"):
             return None
         data = user_data(event)
-        # Never use fbp/event_id as GA client_id: that fragments users.
-        client_id = data.get("ga_client_id") or data.get("client_id") or event.get("client_id")
-        if not client_id:
+        # Only a real GA client_id (from the _ga cookie / gtag) can join the
+        # buyer's GA4 session. Falling back to our own _pt_id invents a user
+        # GA4 has never seen: the purchase lands as "(unassigned imported)"
+        # with no source/medium. Withhold the GA4 copy instead; Meta and
+        # other destinations still receive the event.
+        client_id = str(data.get("ga_client_id") or "")
+        if not _GA_CLIENT_ID.match(client_id):
             return None
         raw_custom = custom_data(event)
-        params = {k: v for k, v in raw_custom.items() if k not in _META_ONLY_PARAMS}
+        params = {k: v for k, v in raw_custom.items()
+                  if k not in _META_ONLY_PARAMS and k not in _INTERNAL_PARAMS}
         if "order_id" in raw_custom and "transaction_id" not in params:
             params["transaction_id"] = str(raw_custom["order_id"])
         if "items" not in params:
@@ -103,15 +116,20 @@ class GA4Adapter(Adapter):
 
         event_name = GA4_EVENT_NAMES.get(event["name"], event["name"])
         item = {"name": event_name, "params": params}
-        ts = event_time(event)
-        if ts and abs(int(time.time()) - ts) <= 72 * 3600:
-            item["timestamp_micros"] = ts * 1000000
         # Measurement Protocol accepts an IP override per event.
         ip = client_ip(event)
         if ip:
             params["ip_override"] = ip
-        out = {"client_id": str(client_id), "events": [item]}
-        uid = data.get("user_id") or data.get("external_id") or raw_custom.get("user_id")
+        out = {"client_id": client_id, "events": [item]}
+        # timestamp_micros is a top-level MP field, not an event field.
+        # Session attribution needs it inside the buyer's session window;
+        # nested in the event it was ignored and GA4 used arrival time.
+        ts = event_time(event)
+        if ts and abs(int(time.time()) - ts) <= 72 * 3600:
+            out["timestamp_micros"] = ts * 1000000
+        # Only an explicit GA user_id: external_id here is a hashed Meta
+        # match key, and sending it splits the GA4 user identity.
+        uid = data.get("user_id") or raw_custom.get("user_id")
         if uid: out["user_id"] = str(uid)
         return out
 

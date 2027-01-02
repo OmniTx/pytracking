@@ -35,7 +35,7 @@ def _event(**overrides):
         "received_at": None,
         "received_at_unix": 1730000000,
         "payload": {
-            "user_data": {"em": "a" * 64, "client_id": "pt-stable-1"},
+            "user_data": {"em": "a" * 64, "client_id": "pt-stable-1", "ga_client_id": "111222333.444555666", "ga_session_id": "1730000111"},
             "custom_data": {"value": 49.99, "currency": "USD"},
             "source": {"url": "https://shop.example.com/thanks"},
         },
@@ -211,11 +211,13 @@ class GA4ConsentTests(unittest.TestCase):
             payload["events"][0]["params"]["ip_override"], "203.0.113.42")
         self.assertNotIn("203.0.113.42", str(payload["client_id"]))
 
-    def test_identity_cookie_is_preferred_client_id(self):
+    def test_pt_identity_alone_is_withheld_not_sent_as_ga_user(self):
+        # Sending _pt_id as GA client_id invented an unseen GA4 user and
+        # landed purchases in "(unassigned imported)".
         payload = self.adapter.map(_event(
             payload={"user_data": {"client_id": "first-party-id"},
                      "custom_data": {}, "source": {}}))
-        self.assertEqual(payload["client_id"], "first-party-id")
+        self.assertIsNone(payload)
 
 
 class SuppressedVerdictTests(unittest.TestCase):
@@ -358,7 +360,7 @@ class StoredEventPathTests(unittest.TestCase):
         "ord-1042",
         "purchase",
         None,
-        '{"user_data":{"em":"' + "a" * 64 + '","client_id":"pt-stable-1"},"custom_data":'
+        '{"user_data":{"em":"' + "a" * 64 + '","client_id":"pt-stable-1","ga_client_id":"111222333.444555666"},"custom_data":'
         '{"value":49.99,"currency":"USD"},'
         '"source":{"url":"https://example.com/thanks"}}',
         "Mozilla/5.0 (iPhone)",
